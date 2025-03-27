@@ -27,7 +27,6 @@ func main() {
 		C.CKA_ENCRYPT: true,
       }
 
-
 	var aeskey ep11.KeyBlob
 
        	aeskey, _ = ep11.GenerateKey(target,
