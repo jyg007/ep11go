@@ -86,7 +86,7 @@ func wrapSPKI(spki []byte) ([]byte, *rsa.PublicKey, error) {
         }
 
         // Generate signing key (issuer key)
-        issuerKey, err := rsa.GenerateKey(rand.Reader, 2048)
+        issuerKey, err := rsa.GenerateKey(rand.Reader, 4096)
         if err != nil {
                 return nil, nil, fmt.Errorf("failed generating signing key: %w", err)
         }
@@ -184,7 +184,7 @@ func main() {
 // **********************************************************************************************************************
 // **********************************************************************************************************************
 	var attr[4]byte
-        binary.BigEndian.PutUint32(attr[:], C.XCP_IMPRKEY_RSA_2048)
+        binary.BigEndian.PutUint32(attr[:], C.XCP_IMPRKEY_RSA_4096)
 	
 	resp , err = ep11.AdminCommand(target,domain, C.XCP_ADM_GEN_DOM_IMPORTER,attr[:],[][]byte{privadmin1Bytes})        
         if err != nil {    
