@@ -16,7 +16,7 @@ import (
 	"os"
 	"strings"
 	"encoding/binary"
-	"strconv"
+	//"strconv"
 	"log"
 )
 
@@ -153,9 +153,9 @@ func PrintAdminAttributes(data []byte) {
 }
 
 
-func addAdmin(target ep11.Target_t, domain uint32, cert []byte) error {
+func addAdmin(target ep11.Target_t,  cert []byte) error {
 
-	resp , err := ep11.AdminCommand(target,domain, C.XCP_ADM_ADMIN_LOGIN,cert,nil)        
+	resp , err := ep11.ModuleAdminCommand(target, C.XCP_ADM_ADMIN_LOGIN,cert,nil)        
         if err != nil {    
             fmt.Println(err)
         }
@@ -167,9 +167,9 @@ func addAdmin(target ep11.Target_t, domain uint32, cert []byte) error {
         return nil
 }
  
-func removeAdmin(target ep11.Target_t, domain uint32, ski []byte) error {
+func removeAdmin(target ep11.Target_t,  ski []byte) error {
         // EP11 admin remove logic
-	resp , err := ep11.AdminCommand(target,domain, C.XCP_ADM_ADMIN_LOGOUT,ski,nil)        
+	resp , err := ep11.ModuleAdminCommand(target, C.XCP_ADM_ADMIN_LOGOUT,ski,nil)        
         if err != nil {    
             fmt.Println(err)
         }
@@ -181,9 +181,9 @@ func removeAdmin(target ep11.Target_t, domain uint32, ski []byte) error {
         return nil
 }
  
-func listAdmins(target ep11.Target_t, domain uint32) ([]string, error)  {
+func listAdmins(target ep11.Target_t ) ([]string, error)  {
         // EP11 admin list logic
-	resp , err := ep11.AdminQuery(target,domain, C.XCP_ADMQ_ADMIN)        
+	resp , err := ep11.AdminQuery(target,0, C.XCP_ADMQ_ADMIN)        
         if err != nil {    
             return nil, err
         }
@@ -191,7 +191,7 @@ func listAdmins(target ep11.Target_t, domain uint32) ([]string, error)  {
 	
 }
 
-func setattr(target ep11.Target_t, domain uint32, keyBytes []byte) ( []byte, error)  {
+func setattr(target ep11.Target_t,  keyBytes []byte) ( []byte, error)  {
     attrs := []ep11.AdminAttribute{
                 {Attribute: C.XCP_ADMINT_SIGN_THR , Value: 1}, 
                 {Attribute: C.XCP_ADMINT_REVOKE_THR, Value: 1},
@@ -200,7 +200,7 @@ func setattr(target ep11.Target_t, domain uint32, keyBytes []byte) ( []byte, err
 
         attrsBytes      := ep11.GenerateAttributeBytes(attrs)
 
-        resp , err := ep11.AdminCommand(target,domain, C.XCP_ADM_SET_ATTR,attrsBytes,[][]byte{keyBytes})        
+        resp , err := ep11.ModuleAdminCommand(target, C.XCP_ADM_SET_ATTR,attrsBytes,[][]byte{keyBytes})        
         if err != nil {    
             fmt.Println(err)
 	    return nil, err
@@ -209,8 +209,8 @@ func setattr(target ep11.Target_t, domain uint32, keyBytes []byte) ( []byte, err
 	return resp.Response, nil
 }
 
-func getattr(target ep11.Target_t, domain uint32) ( []byte, error)  {
-        resp , err := ep11.AdminQuery(target,domain, C.XCP_ADMQ_ATTRS)        
+func getattr(target ep11.Target_t) ( []byte, error)  {
+        resp , err := ep11.AdminQuery(target, 0,C.XCP_ADMQ_ATTRS)        
         if err != nil {    
             fmt.Println(err)
 	    return nil, err
@@ -219,8 +219,8 @@ func getattr(target ep11.Target_t, domain uint32) ( []byte, error)  {
 	return resp.Response, nil
 }
 
-func zero(target ep11.Target_t, domain uint32, keyBytes []byte) (  error)  {
-        _ , err := ep11.AdminCommand(target,domain, C.XCP_ADM_ZEROIZE,nil,[][]byte{keyBytes})        
+func zero(target ep11.Target_t, keyBytes []byte) (  error)  {
+        _ , err := ep11.ModuleAdminCommand(target, C.XCP_ADM_ZEROIZE,nil,[][]byte{keyBytes})        
         if err != nil {    
             return err
         } 
@@ -229,9 +229,9 @@ func zero(target ep11.Target_t, domain uint32, keyBytes []byte) (  error)  {
 
 
 func main() {
-        if len(os.Args) < 4 {
+        if len(os.Args) < 3 {
                 fmt.Fprintf(os.Stderr,
-                        "usage: %s <control-domain> <domain> <add|list|remove|setattr|getattr|zero> [options]\n",
+                        "usage: %s <control-domain> <add|list|remove|setattr|getattr|zero> [options]\n",
                         os.Args[0],
                 )
                 os.Exit(1)
@@ -239,14 +239,8 @@ func main() {
         
         controlDomain := os.Args[1]
         
-        domain64, err := strconv.ParseUint(os.Args[2], 10, 32)
-        if err != nil {
-                log.Fatalf("invalid domain: %v", err)
-        }
-        domain := uint32(domain64)
-        
-        action := os.Args[3]
-        args   := os.Args[4:]
+        action := os.Args[2]
+        args   := os.Args[3:]
         
         target := ep11.HsmInit(controlDomain)
         
@@ -258,7 +252,7 @@ func main() {
                         log.Fatal(err)
                 }
         
-                if err := addAdmin(target, domain, certBytes); err != nil {
+                if err := addAdmin(target,  certBytes); err != nil {
                         log.Fatal(err)
                 }
         
@@ -268,12 +262,12 @@ func main() {
                         log.Fatal(err)
                 }
         
-                if err := removeAdmin(target, domain, skiBytes); err != nil {
+                if err := removeAdmin(target,  skiBytes); err != nil {
                         log.Fatal(err)
                 }
         
         case "list":
-                admins, err := listAdmins(target, domain)
+                admins, err := listAdmins(target)
                 if err != nil {
                         log.Fatal(err)
                 }
@@ -288,14 +282,14 @@ func main() {
                         log.Fatal(err)
                 }
         
-                param, err := setattr(target, domain,keyBytes)
+                param, err := setattr(target, keyBytes)
                 if err != nil {
                         log.Fatal(err)
                 }
 	        PrintAdminAttributes(param)
 
         case "getattr":
-                param, err := getattr(target, domain)
+                param, err := getattr(target)
                 if err != nil {
                         log.Fatal(err)
                 }
@@ -306,7 +300,7 @@ func main() {
                 if err != nil {
                         log.Fatal(err)
                 }
-                err = zero(target, domain,keyBytes)
+                err = zero(target, keyBytes)
                 if err != nil {
                         log.Fatal(err)
                 }

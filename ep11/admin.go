@@ -284,59 +284,88 @@ func SignKeyPart(target C.target_t, hsmDomain uint32, keypart,spi []byte, privKe
 
 }
 
-func AdminCommand(target C.target_t, hsmDomain uint32, admCmd uint32, payload []byte, privKeys [][]byte) (AdminResponseBlock, error) {
 
-	resp , err:= AdminQuery(target,hsmDomain, C.XCP_ADMQ_DOMADMIN)        
-        if err != nil {    
-		return AdminResponseBlock{}, fmt.Errorf("failed to query domain : %w", err)
-        }
+func AdminCommand(
+    target C.target_t,
+    hsmDomain uint32,
+    admCmd uint32,
+    payload []byte,
+    privKeys [][]byte,
+) (AdminResponseBlock, error) {
 
-    	var p1 [4]byte
-        binary.BigEndian.PutUint32(p1[:], admCmd)
-	//fmt.Print(resp.TransactionCtr)
-	//fmt.Println()
+    return _AdminCommand(target, hsmDomain, C.XCP_ADMQ_DOMADMIN, admCmd, payload, privKeys)
+}
 
-        block :=  AdminBlock{
-        	AdmFunctionId:    p1[:],
-	        Domain:           resp.Domain,
-       		ModuleIdentifier: resp.ModuleIdentifier,
-	        TransactionCtr:   Increment16ByteCounter(resp.TransactionCtr),
-        	Payload:          payload,
-    	}
 
-    	derBytes, err := asn1.Marshal(block)
-    	if err != nil {
-        	return AdminResponseBlock{}, fmt.Errorf("failed to marshal AdminBlock: %w", err)
-   	 }
+func ModuleAdminCommand(
+    target C.target_t,
+    admCmd uint32,
+    payload []byte,
+    privKeys [][]byte,
+) (AdminResponseBlock, error) {
 
-   	// 4️⃣ Generate signatures if private keys are provided
-    	var signatures []byte
-    	if privKeys != nil && len(privKeys) > 0 {
-        	signatures, err = GenerateSignatures(privKeys, derBytes)
-        	if err != nil {
-            		return AdminResponseBlock{}, fmt.Errorf("failed to generate signatures: %w", err)
-        	}
-    	}
-	
-	// 5️⃣ Call EP11admin with command and optional signatures
-	response, err := EP11admin(target,derBytes, signatures)
+    return _AdminCommand(target, 0, C.XCP_ADMQ_ADMIN, admCmd, payload, privKeys)
+}
+
+
+func _AdminCommand(
+    target C.target_t,
+    hsmDomain uint32,
+    queryType uint32,
+    admCmd uint32,
+    payload []byte,
+    privKeys [][]byte,
+) (AdminResponseBlock, error) {
+
+    resp, err := AdminQuery(target, hsmDomain, queryType)
+    if err != nil {
+        return AdminResponseBlock{}, fmt.Errorf("failed to query HSM: %w", err)
+    }
+
+    var p1 [4]byte
+    binary.BigEndian.PutUint32(p1[:], admCmd)
+
+    block := AdminBlock{
+        AdmFunctionId:    p1[:],
+        Domain:           resp.Domain,
+        ModuleIdentifier: resp.ModuleIdentifier,
+        TransactionCtr:   Increment16ByteCounter(resp.TransactionCtr),
+        Payload:          payload,
+    }
+
+    derBytes, err := asn1.Marshal(block)
+    if err != nil {
+        return AdminResponseBlock{}, fmt.Errorf("failed to marshal AdminBlock: %w", err)
+    }
+
+    // Generate signatures if private keys are provided
+    var signatures []byte
+    if len(privKeys) > 0 {
+        signatures, err = GenerateSignatures(privKeys, derBytes)
         if err != nil {
-              return AdminResponseBlock{},    fmt.Errorf("EP11admin call failed: %w", err)
+            return AdminResponseBlock{}, fmt.Errorf("failed to generate signatures: %w", err)
         }
+    }
 
-    	// 6️⃣ Parse response
-    	var rspBlock AdminResponseBlock
-    	_, err = asn1.Unmarshal(response, &rspBlock)
-   	if err != nil {
-        	 return AdminResponseBlock{},    fmt.Errorf("Failed to unmarshall response: %w", err)
-	}
+    // Submit administrative command
+    response, err := EP11admin(target, derBytes, signatures)
+    if err != nil {
+        return AdminResponseBlock{}, fmt.Errorf("EP11admin call failed: %w", err)
+    }
 
-    	rc := binary.BigEndian.Uint32(rspBlock.ResponseCode)
-    	if rc != 0 {
-		return rspBlock, toError(C.CK_RV(rc))
-    	} 
- 
-	return rspBlock, nil
+    // Parse response
+    var rspBlock AdminResponseBlock
+    _, err = asn1.Unmarshal(response, &rspBlock)
+    if err != nil {
+        return AdminResponseBlock{}, fmt.Errorf("failed to unmarshal response: %w", err)
+    }
+
+    rc := binary.BigEndian.Uint32(rspBlock.ResponseCode)
+    if rc != 0 {
+        return rspBlock, toError(C.CK_RV(rc))
+    }
+
+    return rspBlock, nil
 }
 
 func AdminQuery(target C.target_t, hsmDomain uint32, admCmd uint32) (AdminResponseBlock, error) {
