@@ -173,7 +173,7 @@ func removeAdmin(target ep11.Target_t, domain uint32, ski []byte) error {
             fmt.Println(err)
         }
 	admins:= ExtractSKIs(resp.Response)
-	fmt.Println("Upload admin list:")
+	fmt.Println("\nUpload admin list:")
  	for _, a := range admins {
                         fmt.Println(a)
         }
@@ -337,6 +337,7 @@ func main() {
         
         case "del":
                 skiBytes, err := ep11.LoadSKIBytes(args)
+		fmt.Printf("%x",skiBytes)
                 if err != nil {
                         log.Fatal(err)
 			return

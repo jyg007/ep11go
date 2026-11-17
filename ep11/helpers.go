@@ -1,11 +1,14 @@
 package ep11
 
-import(
+import (
+    "crypto/ecdsa"
+    "crypto/elliptic"
     "crypto/rsa"
     "crypto/sha256"
     "crypto/x509"
     "encoding/asn1"
     "encoding/hex"
+    "encoding/pem"
     "flag"
     "fmt"
     "io"
@@ -55,6 +58,18 @@ func LoadSKIBytes(args []string) ([]byte, error) {
             return nil, fmt.Errorf("cannot read cert file: %w", err)
         }
 
+    case os.Getenv("CERTFILE") != "":
+        certFile := os.Getenv("CERTFILE")
+ 
+        certBytes, err = os.ReadFile(certFile)
+        if err != nil {
+            return nil, fmt.Errorf(
+                "cannot read certificate from CERTFILE=%q: %w",
+                certFile,
+                err,
+            )
+        }
+
     default:
         certBytes, err = hex.DecodeString(DefaultCertHex)
         if err != nil {
@@ -62,32 +77,70 @@ func LoadSKIBytes(args []string) ([]byte, error) {
         }
     }
 
-    // Parse the certificate
+
+   // Accept PEM certificate as well as DER.
+    if block, _ := pem.Decode(certBytes); block != nil {
+        if block.Type != "CERTIFICATE" {
+            return nil, fmt.Errorf(
+                "expected CERTIFICATE PEM block, got %q",
+                block.Type,
+            )
+        }
+        certBytes = block.Bytes
+    }
+
     cert, err := x509.ParseCertificate(certBytes)
     if err != nil {
         return nil, fmt.Errorf("invalid certificate: %w", err)
     }
 
-    // Extract RSA public key
-    rsaPub, ok := cert.PublicKey.(*rsa.PublicKey)
-    if !ok {
-        return nil, fmt.Errorf("certificate is not an RSA public key")
+    var pubDER []byte
+
+    switch pub := cert.PublicKey.(type) {
+
+    case *rsa.PublicKey:
+        // Keep your existing RSA behavior:
+        // SHA256(PKCS#1 RSAPublicKey DER)
+        rsaPub := pkcs1RSAPub{
+            N: pub.N,
+            E: pub.E,
+        }
+
+        pubDER, err = asn1.Marshal(rsaPub)
+        if err != nil {
+            return nil, fmt.Errorf(
+                "cannot marshal RSA public key: %w",
+                err,
+            )
+        }
+
+    case *ecdsa.PublicKey:
+        // Restrict EC certificates to P-521.
+        if pub.Curve != elliptic.P521() {
+            return nil, fmt.Errorf(
+                "unsupported EC curve %s; expected P-521",
+                pub.Curve.Params().Name,
+            )
+        }
+
+        // DER SubjectPublicKeyInfo representation.
+    	pubDER = elliptic.Marshal(
+        	pub.Curve,
+	        pub.X,
+        	pub.Y,
+	)
+    default:
+        return nil, fmt.Errorf(
+            "unsupported certificate public key type %T",
+            cert.PublicKey,
+        )
     }
 
-    // Marshal as PKCS#1 DER (modulus + exponent)
-    pub := pkcs1RSAPub{
-        N: rsaPub.N,
-        E: rsaPub.E,
-    }
-    pkcs1DER, err := asn1.Marshal(pub)
-    if err != nil {
-        return nil, fmt.Errorf("cannot marshal PKCS#1: %w", err)
-    }
+    ski := sha256.Sum256(pubDER)
 
-    // SHA-256 → SKI
-    ski := sha256.Sum256(pkcs1DER)
     return ski[:], nil
 }
+
 
 func LoadCertBytes(args []string) ([]byte, error) {
         fs := flag.NewFlagSet("cert-flags", flag.ContinueOnError)
@@ -114,6 +167,11 @@ func LoadCertBytes(args []string) ([]byte, error) {
         case *certFile != "":
                 return loadFileArg("cert", *certFile)
 
+	case os.Getenv("CERTFILE") != "":
+                return loadFileArg(
+            		"cert (CERTFILE)",
+            		os.Getenv("CERTFILE"),
+        		)
         default:
                 return loadHexArg("cert (default)", DefaultCertHex)
         }
@@ -142,6 +200,12 @@ func LoadKeyBytes(args []string) ([]byte, error) {
 
         case *keyFile != "":
                 return loadFileArg("key", *keyFile)
+
+        case os.Getenv("KEYFILE") != "":
+            return loadFileArg(
+               "key (KEYFILE)",
+               os.Getenv("KEYFILE"),
+            )
 
         default:
                 return loadHexArg("key (default)", DefaultKeyHex)

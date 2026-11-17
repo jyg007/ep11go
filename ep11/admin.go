@@ -14,12 +14,14 @@ import (
 	"encoding/binary"
 	"encoding/pem"
 	"math/big"
-    "crypto"
-    "crypto/rsa"
-    "crypto/rand"
-    "crypto/sha256"
-    "crypto/x509"
- "errors"
+    	"crypto"
+    	"crypto/rsa"
+    	"crypto/rand"
+    	"crypto/sha256"
+    	"crypto/x509"
+    	"crypto/ecdsa"
+    	"crypto/elliptic"
+ 	"errors"
 )
 
 // Simplified types to match your internal IBM types
@@ -131,6 +133,7 @@ type pkcs1PublicKey struct {
 // Example OIDs
 var oidSHA256 = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 1}
 var oidSHA256WithRSA = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 11}
+var oidECDSAWithSHA256 = asn1.ObjectIdentifier{ 1, 2, 840, 10045, 4, 3, 2 }
 var oidRSAEncryption = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 1}
 
 var asnNull = asn1.RawValue{Tag: 5, Class: 0}
@@ -138,86 +141,259 @@ var asnNull = asn1.RawValue{Tag: 5, Class: 0}
 
 // parseRSAPrivateKeyPEM parses a PEM-encoded RSA private key.
 // Supports both PKCS#1 ("RSA PRIVATE KEY") and PKCS#8 ("PRIVATE KEY").
-func ParseRSAPrivateKeyPEM(privBytes []byte) (*rsa.PrivateKey, error) {
-    block, _ := pem.Decode(privBytes)
-    if block == nil {
-        return nil, errors.New("failed to decode PEM block")
+func ParsePrivateKey(privBytes []byte) (crypto.Signer, error) {
+    der := privBytes
+
+    // If PEM encoded, extract the DER payload.
+    if block, _ := pem.Decode(privBytes); block != nil {
+        der = block.Bytes
+
+        switch block.Type {
+        case "RSA PRIVATE KEY":
+            key, err := x509.ParsePKCS1PrivateKey(der)
+            if err != nil {
+                return nil, fmt.Errorf(
+                    "failed to parse PKCS#1 RSA private key: %w",
+                    err,
+                )
+            }
+            return key, nil
+
+        case "EC PRIVATE KEY":
+            key, err := x509.ParseECPrivateKey(der)
+            if err != nil {
+                return nil, fmt.Errorf(
+                    "failed to parse SEC1 EC private key: %w",
+                    err,
+                )
+            }
+            return key, nil
+
+        case "PRIVATE KEY":
+            // PKCS#8 is parsed below.
+
+        default:
+            return nil, fmt.Errorf(
+                "unsupported PEM private key type %q",
+                block.Type,
+            )
+        }
     }
 
-    switch block.Type {
-    case "RSA PRIVATE KEY":
-        // PKCS#1
-        return x509.ParsePKCS1PrivateKey(block.Bytes)
-    case "PRIVATE KEY":
-        // PKCS#8
-        key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-        if err != nil {
-            return nil, err
-        }
-        rsaKey, ok := key.(*rsa.PrivateKey)
+    // PKCS#8 can contain RSA or EC private keys.
+    if key, err := x509.ParsePKCS8PrivateKey(der); err == nil {
+        signer, ok := key.(crypto.Signer)
         if !ok {
-            return nil, errors.New("not an RSA private key")
+            return nil, fmt.Errorf(
+                "PKCS#8 private key type %T does not implement crypto.Signer",
+                key,
+            )
         }
-        return rsaKey, nil
-    default:
-        return nil, errors.New("unsupported PEM type: " + block.Type)
+        return signer, nil
     }
+
+    // Raw DER PKCS#1 RSA.
+    if key, err := x509.ParsePKCS1PrivateKey(der); err == nil {
+        return key, nil
+    }
+
+    // Raw DER SEC1 EC.
+    if key, err := x509.ParseECPrivateKey(der); err == nil {
+        return key, nil
+    }
+
+    return nil, errors.New(
+        "unsupported private key encoding; expected PKCS#8, PKCS#1 RSA, or SEC1 EC in PEM or DER",
+    )
 }
 
+
 // GenerateSignatures generates the raw concatenated SignerInfo bytes
-func GenerateSignatures(privKeys [][]byte, cmdBlock []byte) ([]byte, error) {
+func GenerateSignatures(
+    privKeys [][]byte,
+    cmdBlock []byte,
+) ([]byte, error) {
     var rawSigs []byte
-    hash := sha256.Sum256(cmdBlock)
-    
-    for _, privBytes := range privKeys {
-        // Parse private key
- 	priv, err := ParseRSAPrivateKeyPEM(privBytes)
+
+    digest := sha256.Sum256(cmdBlock)
+
+    for index, privBytes := range privKeys {
+        priv, err := ParsePrivateKey(privBytes)
         if err != nil {
-            return nil, fmt.Errorf("failed to parse private key: %w", err)
+            return nil, fmt.Errorf(
+                "failed to parse private key %d: %w",
+                index,
+                err,
+            )
         }
 
-        // Compute SKI from public key
-        pubBytes, err := asn1.Marshal(pkcs1PublicKey{
-            N: priv.PublicKey.N,
-            E: priv.PublicKey.E,
-        })
-        if err != nil {
-            return nil, fmt.Errorf("failed to marshal public key: %w", err)
+        var (
+            pubBytes          []byte
+            signature         []byte
+            signatureAlgorithm AlgorithmIdentifier
+        )
+
+        switch key := priv.(type) {
+        case *rsa.PrivateKey:
+            /*
+                Preserve the existing RSA SKI calculation:
+
+                    SHA-256(DER RSAPublicKey { N, E })
+            */
+            pubBytes, err = asn1.Marshal(pkcs1PublicKey{
+                N: key.PublicKey.N,
+                E: key.PublicKey.E,
+            })
+            if err != nil {
+                return nil, fmt.Errorf(
+                    "failed to marshal RSA public key: %w",
+                    err,
+                )
+            }
+
+            /*
+                Preserve the existing RSA signing behavior.
+
+                rsa.PrivateKey.Sign with crypto.SHA256 uses
+                RSASSA-PKCS1-v1_5 unless PSSOptions are supplied.
+            */
+            signature, err = key.Sign(
+                rand.Reader,
+                digest[:],
+                crypto.SHA256,
+            )
+            if err != nil {
+                return nil, fmt.Errorf(
+                    "RSA signing failed: %w",
+                    err,
+                )
+            }
+
+            signatureAlgorithm = AlgorithmIdentifier{
+                Algorithm:  oidSHA256WithRSA,
+                Parameters: asnNull,
+            }
+
+        case *ecdsa.PrivateKey:
+            if key.Curve != elliptic.P521() {
+                return nil, fmt.Errorf(
+                    "unsupported EC curve %s; expected P-521",
+                    key.Curve.Params().Name,
+                )
+            }
+
+            if key.X == nil || key.Y == nil {
+                return nil, errors.New(
+                    "P-521 private key has no public-key coordinates",
+                )
+            }
+
+            if !key.Curve.IsOnCurve(key.X, key.Y) {
+                return nil, errors.New(
+                    "P-521 public key is not on the expected curve",
+                )
+            }
+
+            /*
+                EC SKI calculation confirmed with your certificate:
+
+                    SHA-256(04 || X || Y)
+
+                elliptic.Marshal returns the uncompressed EC point.
+                P-521 output must be 133 bytes:
+                    1 byte   0x04
+                    66 bytes X
+                    66 bytes Y
+            */
+            pubBytes = elliptic.Marshal(
+                key.Curve,
+                key.X,
+                key.Y,
+            )
+
+            if len(pubBytes) != 133 {
+                return nil, fmt.Errorf(
+                    "unexpected P-521 public point length %d; expected 133",
+                    len(pubBytes),
+                )
+            }
+
+            /*
+                SignASN1 returns a DER-encoded ECDSA-Sig-Value:
+
+                    SEQUENCE {
+                        r INTEGER,
+                        s INTEGER
+                    }
+            */
+            signature, err = ecdsa.SignASN1(
+                rand.Reader,
+                key,
+                digest[:],
+            )
+            if err != nil {
+                return nil, fmt.Errorf(
+                    "P-521 ECDSA signing failed: %w",
+                    err,
+                )
+            }
+
+            // Verify locally before sending it to the HSM.
+            if !ecdsa.VerifyASN1(
+                &key.PublicKey,
+                digest[:],
+                signature,
+            ) {
+                return nil, errors.New(
+                    "generated P-521 signature failed local verification",
+                )
+            }
+
+            /*
+                ecdsa-with-SHA256 AlgorithmIdentifier parameters
+                are intentionally absent, not ASN.1 NULL.
+            */
+            signatureAlgorithm = AlgorithmIdentifier{
+                Algorithm: oidECDSAWithSHA256,
+            }
+
+        default:
+            return nil, fmt.Errorf(
+                "unsupported private key type %T",
+                priv,
+            )
         }
+
         ski := sha256.Sum256(pubBytes)
 
-        // Sign the hash
-        sig, err := priv.Sign(rand.Reader, hash[:], crypto.SHA256)
-        if err != nil {
-            return nil, fmt.Errorf("sign returned %w", err)
-        }
-
-        // Build SignerInfo ASN.1 structure
         si := SignerInfo{
-            Version: 3,
+            Version:              3,
             SubjectKeyIdentifier: ski[:],
+
             DigestAlgorithm: AlgorithmIdentifier{
                 Algorithm:  oidSHA256,
                 Parameters: asnNull,
             },
-            SignatureAlgorithm: AlgorithmIdentifier{
-                Algorithm:  oidSHA256WithRSA,
-                Parameters: asnNull,
-            },
-            Signature: sig,
+
+            SignatureAlgorithm: signatureAlgorithm,
+            Signature:          signature,
         }
 
-        // Marshal SignerInfo to ASN.1 DER
         der, err := asn1.Marshal(si)
         if err != nil {
-            return nil, fmt.Errorf("failed to marshal SignerInfo: %w", err)
+            return nil, fmt.Errorf(
+                "failed to marshal SignerInfo for key %d: %w",
+                index,
+                err,
+            )
         }
 
-        // Append to rawSigs
         rawSigs = append(rawSigs, der...)
     }
+
     return rawSigs, nil
 }
+
 
 type InnerXCPRequestKeyPart struct {
         FunctionId  []byte  `asn1:"octet"`
