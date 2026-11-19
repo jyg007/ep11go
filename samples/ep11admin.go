@@ -18,6 +18,8 @@ import (
 	"strings"
 	"strconv"
 	"log"
+        "encoding/asn1"
+        "flag"
 )
 
 // ExtractSKIs parses a payload of concatenated SHA-256 SKIs
@@ -277,10 +279,79 @@ func getattr(target ep11.Target_t, domain uint32) ( []byte, error)  {
 }
 
 
+type replaceAdminPayload struct {
+	OldSKI  []byte
+	NewCert []byte
+}
+
+func replaceAdmin(
+	target ep11.Target_t,
+	domain uint32,
+	oldSKI []byte,
+	newCert []byte,
+	keys [][]byte,
+) error {
+
+	if len(oldSKI) != 32 {
+		return fmt.Errorf(
+			"invalid administrator SKI length: %d, expected 32",
+			len(oldSKI),
+		)
+	}
+
+	payload, err := asn1.Marshal(replaceAdminPayload{
+		OldSKI:  oldSKI,
+		NewCert: newCert,
+	})
+	if err != nil {
+		return fmt.Errorf("cannot encode replace payload: %w", err)
+	}
+
+	resp, err := ep11.AdminCommand(
+		target,
+		domain,
+		C.XCP_ADM_DOM_ADMIN_REPLACE,
+		payload,
+		keys,
+	)
+	if err != nil {
+		return fmt.Errorf("replace failed: %w", err)
+	}
+
+	fmt.Println("Updated admin list:")
+
+	admins := ExtractSKIs(resp.Response)
+
+	for _, a := range admins {
+		fmt.Println(a)
+	}
+
+	return nil
+}
+
+
+// isImprintMode: the domain is in imprint mode as long as no signing
+// threshold is set (SIGN_THR == 0).
+func isImprintMode(target ep11.Target_t, domain uint32) (bool, error) {
+	attrs, err := getattr(target, domain)
+	if err != nil {
+		return false, err
+	}
+	for i := 0; i+8 <= len(attrs); i += 8 {
+		idx := binary.BigEndian.Uint32(attrs[i : i+4])
+		val := binary.BigEndian.Uint32(attrs[i+4 : i+8])
+		if idx == C.XCP_ADMINT_SIGN_THR {
+			return val == 0, nil
+		}
+	}
+	return false, fmt.Errorf("XCP_ADMINT_SIGN_THR not found in domain attributes")
+}
+
+
 func main() {
         if len(os.Args) < 4 {
                 fmt.Fprintf(os.Stderr,
-                        "usage: %s <control-domain> <domain> <add|list|del|setattr|getattr|clearmek|genrandommek|zero|final|imprint> [options]\n",
+                        "usage: %s <control-domain> <domain> <add|list|del|replace|setattr|getattr|clearmek|genrandommek|zero|final|imprint> [options]\n",
                         os.Args[0],
                 )
                 os.Exit(1)
@@ -306,7 +377,6 @@ func main() {
                         log.Fatal(err)
 			return
                 }
-        
                 if err := addAdmin(target, domain, certBytes); err != nil {
                         log.Fatal(err)
 			return
@@ -439,7 +509,128 @@ func main() {
                         log.Fatal(err)
 			return
                 }
-
+        case "replace":
+        	if len(args) < 1 {
+        		log.Fatal(
+        			"usage: replace <old-ski-hex> --cert-file <certificate.pem> [--key-file <key.pem>]",
+        		)
+        	}
+        
+        	oldSKI, err := hex.DecodeString(strings.TrimSpace(args[0]))
+        	if err != nil {
+        		log.Fatalf("invalid old SKI: %v", err)
+        	}
+        
+        	if len(oldSKI) != 32 {
+        		log.Fatalf(
+        			"invalid old SKI length: %d, expected 32",
+        			len(oldSKI),
+        		)
+        	}
+        
+        	fs := flag.NewFlagSet("replace", flag.ExitOnError)
+        
+        	certFile := fs.String(
+        		"cert-file",
+        		"",
+        		"replacement administrator certificate",
+        	)
+        
+        	keyFile := fs.String(
+        		"key-file",
+        		"",
+        		"administrator signing key",
+        	)
+        
+        	if err := fs.Parse(args[1:]); err != nil {
+        		log.Fatal(err)
+        	}
+        
+        	if *certFile == "" {
+        		log.Fatal("replace requires --cert-file")
+        	}
+        
+        	//
+        	// Load replacement certificate
+        	//
+        	certBytes, err := ep11.LoadCertBytes([]string{
+        		"--cert-file", *certFile,
+        	})
+        	if err != nil {
+        		log.Fatalf(
+        			"loading replacement certificate %s: %v",
+        			*certFile,
+        			err,
+        		)
+        	}
+        
+        	fmt.Printf(
+        		"Replacement certificate: %s (%d bytes)\n",
+        		*certFile,
+        		len(certBytes),
+        	)
+        
+        	//
+        	// Determine whether authentication is required
+        	//
+        	imprint, err := isImprintMode(target, domain)
+        	if err != nil {
+        		log.Fatalf("cannot determine domain mode: %v", err)
+        	}
+        
+        	var keys [][]byte
+        
+        	if imprint {
+        
+        		fmt.Println(
+        			"Domain in imprint mode: replace does not require a signature",
+        		)
+        
+        		if *keyFile != "" {
+        			fmt.Println(
+        				"Warning: --key-file ignored in imprint mode",
+        			)
+        		}
+        
+        	} else {
+        
+        		if *keyFile == "" {
+        			log.Fatal(
+        				"replace requires --key-file in non-imprint mode",
+        			)
+        		}
+        
+        		keyBytes, err := ep11.LoadKeyBytes([]string{
+        			"--key-file", *keyFile,
+        		})
+        		if err != nil {
+        			log.Fatalf(
+        				"loading signing key %s: %v",
+        				*keyFile,
+        				err,
+        			)
+        		}
+        
+        		keys = [][]byte{keyBytes}
+        
+        		fmt.Printf(
+        			"Domain in non-imprint mode: signing with %s\n",
+        			*keyFile,
+        		)
+        	}
+        
+        	//
+        	// Execute administrator replacement
+        	//
+        	if err := replaceAdmin(
+        		target,
+        		domain,
+        		oldSKI,
+        		certBytes,
+        		keys,
+        	); err != nil {
+        		log.Fatal(err)
+        	}
         default:
                 log.Fatalf("unknown action: %q (expected add|list|del|setattr|getattr|clearmek|genrandommek|zero|imprint|commit)", action)
         }
