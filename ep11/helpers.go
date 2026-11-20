@@ -14,6 +14,7 @@ import (
     "io"
     "os"
     "math/big"
+    "bytes"
 )
 
 const DefaultCertHex = "3082031d30820205a003020102021436a0469cb1f1e29e223e2efc23fff63b2266b77e300d06092a864886f70d01010b05003011310f300d060355040a0c064d59434f5250301e170d3236303231393038333933315a170d3236303831383038333933315a3011310f300d060355040a0c064d59434f525030820122300d06092a864886f70d01010105000382010f003082010a0282010100e7f78621e9221dcb65d4db584fbb92033c3db47089026f91485af843c36a5089ff76e7febe13d896d66dc2106624eeeabd226f9fb0777666158c8106e5b26fb198558b169013f913f11eda5d4291eb34bb85b2d8acfe510bf912b9eb4321725487f901cb97bf9cf42777872bc6af6676ce21e7e77e2be6fddb11f5998d7f579c01b5268bb251d3a88f9b76d2ec9d41e4c321d699942e1f097ce5ee60e712797d9a99997cf69de601942ef4cebda63892197799817b2730f2957eaac1e9361e4b5e1e3995723af067bde3fc76771d73903d3b94b1268f61130b7a5aa792fa13046beba324c72f845d03d543da973d84ff8a1307f24bba5883e1beb5045d46e9bb0203010001a36d306b300f0603551d130101ff040530030101ff300e0603551d0f0101ff0404030202a430130603551d25040c300a06082b0601050507030130140603551d11040d300b82096c6f63616c686f7374301d0603551d0e04160414e6ca8abaa53aaac856c98ed87bbb0925346bc3e1300d06092a864886f70d01010b050003820101001969fd0c0422be8a5d6d4d236b3b04a681d59273c919611ffe6573683096b1804ee13842868ee39b2164fdf9b9417816f10e5f5f021386e0a642e27a240b51576d22d06b055aae822aaa8c50d220f689c80c96b5892a739e3e3cbf54cf057600b7f290244353a6313f6f557963563c1914f513b649881a75eff861a6058ae822f8a5f6201d187f949b55708f4058fcbc2a489b0cddb8ec57e4011ef611173ce6d350c98a5b7c55fc25898dd2b4e7145aee8352204216de14a6c3315525242212d26f912571ef11122bc75612de92ba56b8bb910191e546ff14d97157a082d65cfe52703da5eddcf8b2ddc816b5749d003fa5d10fe75703a44213e8e50d5c8700"
@@ -142,39 +143,114 @@ func LoadSKIBytes(args []string) ([]byte, error) {
 }
 
 
+func loadCertificateFile(filename string) ([]byte, error) {
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"cert: cannot read %q: %w",
+			filename,
+			err,
+		)
+	}
+
+	//
+	// PEM input
+	//
+	if bytes.Contains(data, []byte("-----BEGIN")) {
+		block, rest := pem.Decode(data)
+
+		if block == nil {
+			return nil, fmt.Errorf(
+				"cert: cannot decode PEM file %q",
+				filename,
+			)
+		}
+
+		if block.Type != "CERTIFICATE" {
+			return nil, fmt.Errorf(
+				"cert: %q contains PEM type %q, expected CERTIFICATE",
+				filename,
+				block.Type,
+			)
+		}
+
+		// Reject unexpected data following the certificate.
+		if len(bytes.TrimSpace(rest)) != 0 {
+			return nil, fmt.Errorf(
+				"cert: %q contains additional data after certificate",
+				filename,
+			)
+		}
+
+		return block.Bytes, nil
+	}
+
+	//
+	// Otherwise assume DER.
+	//
+	return data, nil
+}
+
 func LoadCertBytes(args []string) ([]byte, error) {
-        fs := flag.NewFlagSet("cert-flags", flag.ContinueOnError)
-        fs.SetOutput(io.Discard) // suppress flag.Parse errors output
+	fs := flag.NewFlagSet("cert-flags", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
 
-        certHex  := fs.String("cert-hex",  "", "certificate as hex string")
-        certFile := fs.String("cert-file", "", "certificate file (DER or PEM)")
+	certHex := fs.String(
+		"cert-hex",
+		"",
+		"certificate as DER hex string",
+	)
 
-        // Parse ONLY known flags, ignore others
-        if err := fs.Parse(args); err != nil {
-                return nil, err
-        }
+	certFile := fs.String(
+		"cert-file",
+		"",
+		"certificate file (DER or PEM)",
+	)
 
-        if *certHex != "" && *certFile != "" {
-                return nil, fmt.Errorf(
-                        "cert: specify only one of --cert-hex or --cert-file",
-                )
-        }
+	if err := fs.Parse(args); err != nil {
+		return nil, err
+	}
 
-        switch {
-        case *certHex != "":
-                return loadHexArg("cert", *certHex)
+	if *certHex != "" && *certFile != "" {
+		return nil, fmt.Errorf(
+			"cert: specify only one of --cert-hex or --cert-file",
+		)
+	}
 
-        case *certFile != "":
-                return loadFileArg("cert", *certFile)
+	var der []byte
+	var err error
+
+	switch {
+	case *certHex != "":
+		der, err = loadHexArg("cert", *certHex)
+
+	case *certFile != "":
+		der, err = loadCertificateFile(*certFile)
 
 	case os.Getenv("CERTFILE") != "":
-                return loadFileArg(
-            		"cert (CERTFILE)",
-            		os.Getenv("CERTFILE"),
-        		)
-        default:
-                return loadHexArg("cert (default)", DefaultCertHex)
-        }
+		der, err = loadCertificateFile(os.Getenv("CERTFILE"))
+
+	default:
+		der, err = loadHexArg(
+			"cert (default)",
+			DefaultCertHex,
+		)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	// Make sure that what we are going to send to EP11
+	// is actually a DER-encoded X.509 certificate.
+	if _, err := x509.ParseCertificate(der); err != nil {
+		return nil, fmt.Errorf(
+			"cert: invalid X.509 certificate: %w",
+			err,
+		)
+	}
+
+	return der, nil
 }
 
 func LoadKeyBytes(args []string) ([]byte, error) {

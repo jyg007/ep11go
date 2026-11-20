@@ -152,34 +152,62 @@ func PrintAdminAttributes(data []byte) {
 }
 
 
-func addAdmin(target ep11.Target_t, domain uint32, cert []byte) error {
+func addAdmin( target ep11.Target_t, domain uint32, cert []byte, keys [][]byte,) error {
 
-	resp , err := ep11.AdminCommand(target,domain, C.XCP_ADM_DOM_ADMIN_LOGIN,cert,nil)        
-//	resp , err := ep11.AdminCommand(target,domain, C.XCP_ADM_ADMIN_LOGIN,cert1Bytes,nil)        
-        if err != nil {    
-            fmt.Println(err)
-        }
-	admins:= ExtractSKIs(resp.Response)
-	fmt.Println("Upload admin list:")
- 	for _, a := range admins {
-                        fmt.Println(a)
-        }
-        return nil
+	resp, err := ep11.AdminCommand(
+		target,
+		domain,
+		C.XCP_ADM_DOM_ADMIN_LOGIN,
+		cert,
+		keys,
+	)
+	if err != nil {
+		return fmt.Errorf("add administrator failed: %w", err)
+	}
+
+	if len(resp.Response)%32 != 0 {
+		return fmt.Errorf(
+			"invalid administrator-list response length: %d",
+			len(resp.Response),
+		)
+	}
+
+	fmt.Println("Updated administrator list:")
+
+	for _, admin := range ExtractSKIs(resp.Response) {
+		fmt.Println(admin)
+	}
+
+	return nil
 }
- 
-func removeAdmin(target ep11.Target_t, domain uint32, ski []byte) error {
-        // EP11 admin remove logic
-	resp , err := ep11.AdminCommand(target,domain, C.XCP_ADM_DOM_ADMIN_LOGOUT,ski,nil)        
-//	resp , err := ep11.AdminCommand(target,domain, C.XCP_ADM_ADMIN_LOGOUT,ski,nil)        
-        if err != nil {    
-            fmt.Println(err)
-        }
-	admins:= ExtractSKIs(resp.Response)
-	fmt.Println("\nUpload admin list:")
- 	for _, a := range admins {
-                        fmt.Println(a)
-        }
-        return nil
+
+func removeAdmin( target ep11.Target_t, domain uint32, ski []byte, keys [][]byte,) error {
+
+	resp, err := ep11.AdminCommand(
+		target,
+		domain,
+		C.XCP_ADM_DOM_ADMIN_LOGOUT,
+		ski,
+		keys,
+	)
+	if err != nil {
+		return fmt.Errorf("delete administrator failed: %w", err)
+	}
+
+	if len(resp.Response)%32 != 0 {
+		return fmt.Errorf(
+			"invalid administrator-list response length: %d",
+			len(resp.Response),
+		)
+	}
+
+	fmt.Println("Updated administrator list:")
+
+	for _, admin := range ExtractSKIs(resp.Response) {
+		fmt.Println(admin)
+	}
+
+	return nil
 }
  
 func listAdmins(target ep11.Target_t, domain uint32) ([]string, error)  {
@@ -284,13 +312,7 @@ type replaceAdminPayload struct {
 	NewCert []byte
 }
 
-func replaceAdmin(
-	target ep11.Target_t,
-	domain uint32,
-	oldSKI []byte,
-	newCert []byte,
-	keys [][]byte,
-) error {
+func replaceAdmin( target ep11.Target_t, domain uint32, oldSKI []byte, newCert []byte, keys [][]byte,) error {
 
 	if len(oldSKI) != 32 {
 		return fmt.Errorf(
@@ -377,7 +399,7 @@ func main() {
                         log.Fatal(err)
 			return
                 }
-                if err := addAdmin(target, domain, certBytes); err != nil {
+                if err := addAdmin(target, domain, certBytes,nil); err != nil {
                         log.Fatal(err)
 			return
                 }
@@ -392,32 +414,176 @@ func main() {
                         log.Fatal(err)
 			return
                 }
-        
         case "add":
-                certBytes, err := ep11.LoadCertBytes(args)
-                if err != nil {
-                        log.Fatal(err)
-			return
-                }
+        	fs := flag.NewFlagSet("add", flag.ExitOnError)
+ 
+              	certFile := fs.String(
+              		"cert-file",
+              		"",
+              		"administrator certificate",
+              	)
+               
+              	certHex := fs.String(
+              		"cert-hex",
+              		"",
+              		"administrator certificate as hex",
+              	)
+               
+              	keyFile := fs.String(
+              		"key-file",
+              		"",
+              		"administrator signing key",
+              	)
+               
+              	if err := fs.Parse(args); err != nil {
+              		log.Fatal(err)
+              	}
+               
+              	//
+              	// Preserve LoadCertBytes default behavior.
+              	//
+              	var certArgs []string
+               
+              	switch {
+              	case *certFile != "":
+              		certArgs = []string{"--cert-file", *certFile}
+               
+              	case *certHex != "":
+              		certArgs = []string{"--cert-hex", *certHex}
+               
+              	default:
+              		// Empty args means:
+              		// CERTFILE if defined, otherwise DefaultCertHex.
+              		certArgs = nil
+              	}
+               
+              	certBytes, err := ep11.LoadCertBytes(certArgs)
+              	if err != nil {
+              		log.Fatalf("loading administrator certificate: %v", err)
+              	}
+               
+        	imprint, err := isImprintMode(target, domain)
+        	if err != nil {
+        		log.Fatalf("cannot determine domain mode: %v", err)
+        	}
         
-                if err := addAdmin(target, domain, certBytes); err != nil {
-                        log.Fatal(err)
-			return
-                }
+        	var keys [][]byte
         
+        	if imprint {
+        		fmt.Println("Domain in imprint mode: no signature required")
+        
+        		if *keyFile != "" {
+        			fmt.Println("Warning: --key-file ignored in imprint mode")
+        		}
+        	} else {
+        		if *keyFile == "" {
+        			log.Fatal("add requires --key-file in non-imprint mode")
+        		}
+        
+        		keyBytes, err := ep11.LoadKeyBytes([]string{
+        			"--key-file", *keyFile,
+        		})
+        		if err != nil {
+        			log.Fatalf("loading signing key: %v", err)
+        		}
+        
+        		keys = [][]byte{keyBytes}
+        
+        		fmt.Printf(
+        			"Domain in non-imprint mode: signing with %s\n",
+        			*keyFile,
+        		)
+        	}
+        
+        	if err := addAdmin(
+        		target,
+        		domain,
+        		certBytes,
+        		keys,
+        	); err != nil {
+        		log.Fatal(err)
+        	}        
         case "del":
-                skiBytes, err := ep11.LoadSKIBytes(args)
-		fmt.Printf("%x",skiBytes)
-                if err != nil {
-                        log.Fatal(err)
-			return
-                }
+        	if len(args) < 1 {
+        		log.Fatal("usage: del <ski-hex> [--key-file <key.pem>]")
+        	}
         
-                if err := removeAdmin(target, domain, skiBytes); err != nil {
-                        log.Fatal(err)
-			return
-                }
+        	// First argument is always the SKI
+        	skiBytes, err := hex.DecodeString(strings.TrimSpace(args[0]))
+        	if err != nil {
+        		log.Fatalf("invalid administrator SKI: %v", err)
+        	}
         
+        	if len(skiBytes) != 32 {
+        		log.Fatalf(
+        			"invalid administrator SKI length: %d, expected 32",
+        			len(skiBytes),
+        		)
+        	}
+        
+        	// Parse options only AFTER the positional SKI
+        	fs := flag.NewFlagSet("del", flag.ExitOnError)
+        
+        	keyFile := fs.String(
+        		"key-file",
+        		"",
+        		"administrator signing key",
+        	)
+        
+        	if err := fs.Parse(args[1:]); err != nil {
+        		log.Fatal(err)
+        	}
+        
+        	imprint, err := isImprintMode(target, domain)
+        	if err != nil {
+        		log.Fatalf("cannot determine domain mode: %v", err)
+        	}
+        
+        	var keys [][]byte
+        
+        	if imprint {
+        		fmt.Println("Domain in imprint mode: no signature required")
+        	} else {
+        		var keyArgs []string
+        
+        		if *keyFile != "" {
+        			keyArgs = []string{
+        				"--key-file", *keyFile,
+        			}
+        		}
+        
+        		// If --key-file wasn't given, LoadKeyBytes(nil)
+        		// retains your normal default-key behavior.
+        		keyBytes, err := ep11.LoadKeyBytes(keyArgs)
+        		if err != nil {
+        			log.Fatalf(
+        				"loading administrator signing key: %v",
+        				err,
+        			)
+        		}
+        
+        		keys = [][]byte{keyBytes}
+        
+        		if *keyFile != "" {
+        			fmt.Printf(
+        				"Domain in non-imprint mode: signing with %s\n",
+        				*keyFile,
+        			)
+        		} else {
+        			fmt.Println(
+        				"Domain in non-imprint mode: signing with default key",
+        			)
+        		}
+        	}
+        
+        	if err := removeAdmin(
+        		target,
+        		domain,
+        		skiBytes,
+        		keys,
+        	); err != nil {
+        		log.Fatal(err)
+        	} 
         case "list":
                 admins, err := listAdmins(target, domain)
                 if err != nil {
