@@ -501,6 +501,7 @@ func _AdminCommand(
     var p1 [4]byte
     binary.BigEndian.PutUint32(p1[:], admCmd)
 
+    //fmt.Printf("=>%x\n",payload)
     block := AdminBlock{
         AdmFunctionId:    p1[:],
         Domain:           resp.Domain,
@@ -522,7 +523,7 @@ func _AdminCommand(
             return AdminResponseBlock{}, fmt.Errorf("failed to generate signatures: %w", err)
         }
     }
-
+//    fmt.Printf("%x",derBytes)
     // Submit administrative command
     response, err := EP11admin(target, derBytes, signatures)
     if err != nil {
