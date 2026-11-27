@@ -14,11 +14,13 @@ import "github.com/jyg007/ep11go/ep11"
 import (
 	"encoding/hex"
 	"encoding/asn1"
+	"encoding/binary"
 	"fmt"
 	"log"
 	"os"
 	"strconv"
 	"strings"
+	"unsafe"
 )
 
 func usage() {
@@ -37,6 +39,103 @@ examples:
 		os.Args[0],
 		os.Args[0],
 	)
+}
+
+func ExtractSKIs(payload []byte) []string {
+    const skiSize = 32
+    count := len(payload) / skiSize
+
+
+    skis := make([]string, 0, count)
+
+
+    for i := 0; i < count; i++ {
+        start := i * skiSize
+        end := start + skiSize
+        skis = append(skis, hex.EncodeToString(payload[start:end]))
+    }
+
+    // Optional: handle trailing/partial data
+    if len(payload)%skiSize != 0 {
+        remainder := payload[count*skiSize:]
+        fmt.Printf("Trailing/Partial Data (%d bytes): %x\n", len(remainder), remainder)
+    }
+
+
+    return skis
+}
+
+func GetAdminThresholds(data []byte) (uint32, uint32, error) {
+    if len(data)%8 != 0 {
+        return 0, 0, fmt.Errorf(
+            "invalid attribute buffer length: %d",
+            len(data),
+        )
+    }
+
+    var sigThr uint32
+    var revThr uint32
+
+    var foundSig bool
+    var foundRev bool
+
+    for i := 0; i < len(data); i += 8 {
+
+        index :=
+            binary.BigEndian.Uint32(
+                data[i : i+4],
+            )
+
+        value :=
+            binary.BigEndian.Uint32(
+                data[i+4 : i+8],
+            )
+
+        switch index {
+
+        case uint32(C.XCP_ADMINT_SIGN_THR):
+            sigThr = value
+            foundSig = true
+
+        case uint32(C.XCP_ADMINT_REVOKE_THR):
+            revThr = value
+            foundRev = true
+        }
+    }
+
+    if !foundSig {
+        return 0, 0, fmt.Errorf(
+            "XCP_ADMINT_SIGN_THR not present",
+        )
+    }
+
+    if !foundRev {
+        return 0, 0, fmt.Errorf(
+            "XCP_ADMINT_REVOKE_THR not present",
+        )
+    }
+
+    return sigThr, revThr, nil
+}
+
+func getControlPoints(
+	target ep11.Target_t,
+	domain uint32,
+) ([]byte, error) {
+
+	resp, err := ep11.AdminQuery(
+		target,
+		domain,
+		C.XCP_ADMQ_DOM_CTRLPOINTS,
+	)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"Control Points AdminQuery failed: %w",
+			err,
+		)
+	}
+
+	return resp.Response, nil
 }
 
 /*
@@ -69,7 +168,7 @@ func queryAdminInfo(
 		return fmt.Errorf("AdminQuery failed: %w", err)
 	}
 
-	nextCtr := ep11.Increment16ByteCounter(resp.TransactionCtr)
+	//nextCtr := ep11.Increment16ByteCounter(resp.TransactionCtr)
 
 	/*
 	 * TKE's setters expect Domain and ModuleIdentifier as an
@@ -92,23 +191,87 @@ func queryAdminInfo(
 		return out
 	}
 
+	controlPoints, err := getControlPoints(target, domain)
+	if err != nil {
+		return err
+	}
+
+attrsResp, err := ep11.AdminQuery(
+    target,
+    domain,
+    C.XCP_ADMQ_DOM_ATTRS,
+)
+if err != nil {
+    return fmt.Errorf(
+        "domain attributes AdminQuery failed: %w",
+        err,
+    )
+}
+
+sigThr, revThr, err :=
+    GetAdminThresholds(
+        attrsResp.Response,
+    )
+
+if err != nil {
+    return fmt.Errorf(
+        "cannot read domain thresholds: %w",
+        err,
+    )
+}
+
 	domainDER := derOctetString(resp.Domain)
 	moduleDER := derOctetString(resp.ModuleIdentifier)
 
+adminresp, err := ep11.AdminQuery(
+    target,
+    domain,
+    C.XCP_ADMQ_DOMADMIN,
+)
+skis := ExtractSKIs(adminresp.Response)
+
+currentMEK := "0"
+pendingMEK := "0"
+ 
+currentResp, err := ep11.AdminQuery(
+    target,
+    domain,
+    C.XCP_ADMQ_WK,
+)
+ 
+if err == nil && len(currentResp.Response) > 0 {
+    currentMEK = hex.EncodeToString(
+        currentResp.Response,
+    )
+}
+ 
+pendingResp, err := ep11.AdminQuery(
+    target,
+    domain,
+    C.XCP_ADMQ_NEXT_WK,
+)
+ 
+if err == nil && len(pendingResp.Response) > 0 {
+    pendingMEK = hex.EncodeToString(
+        pendingResp.Response,
+    )
+}
 	fmt.Println()
 	fmt.Println("EP11 AdminQuery values")
 	fmt.Println("----------------------")
 
 	fmt.Printf("Domain raw                    : %x\n", resp.Domain)
-	fmt.Printf("Domain length                 : %d bytes\n", len(resp.Domain))
-	fmt.Printf("Domain DER                    : %x\n", domainDER)
+//	fmt.Printf("Domain length                 : %d bytes\n", len(resp.Domain))
+//	fmt.Printf("Domain DER                    : %x\n", domainDER)
 
-	fmt.Printf("ModuleIdentifier raw          : %x\n", resp.ModuleIdentifier)
-	fmt.Printf("ModuleIdentifier length       : %d bytes\n", len(resp.ModuleIdentifier))
-	fmt.Printf("ModuleIdentifier DER          : %x\n", moduleDER)
+//	fmt.Printf("ModuleIdentifier raw          : %x\n", resp.ModuleIdentifier)
+//	fmt.Printf("ModuleIdentifier length       : %d bytes\n", len(resp.ModuleIdentifier))
+//	fmt.Printf("ModuleIdentifier DER          : %x\n", moduleDER)
 
 	fmt.Printf("TransactionCtr current        : %x\n", resp.TransactionCtr)
-	fmt.Printf("TransactionCtr next           : %x\n", nextCtr)
+//	fmt.Printf("TransactionCtr next           : %x\n", nextCtr)
+	fmt.Printf("ControlPoints raw             : %x\n", controlPoints)
+	fmt.Println()
 
 	fmt.Println()
 	fmt.Println("Values to use with tkeoffline")
@@ -117,12 +280,17 @@ func queryAdminInfo(
 	fmt.Printf("DOMAIN=%d\n", domain)
 	fmt.Printf("ADMINDOMAIN=%x\n", domainDER)
 	fmt.Printf("MODULEID=%x\n", moduleDER)
+	fmt.Printf("CTRLP=%x\n", controlPoints)
+        fmt.Printf("SIGTHR=%d\n", sigThr)
+        fmt.Printf("REVTHR=%d\n", revThr)
+	fmt.Printf("ALLOWED_SKIS=%s\n", strings.Join(skis, ","))
 
 	// Your patched TKE increments the counter itself,
 	// therefore supply the current counter, not nextCtr.
 	fmt.Printf("TCTR=%x\n", resp.TransactionCtr)
 
-	fmt.Println("------------")
+	fmt.Printf( "MEK=%s %s\n", currentMEK,pendingMEK)
+
 
 	return nil
 }
@@ -208,6 +376,85 @@ func dumpDER(derBytes []byte) error {
 	return nil
 }
 
+func queryDomainInfo(
+    target ep11.Target_t,
+    domain uint32,
+) error {
+
+    var info C.CK_IBM_DOMAIN_INFO
+
+    infoLen :=
+        C.CK_ULONG(unsafe.Sizeof(info))
+
+    rv := C.m_get_xcp_info(
+        C.CK_VOID_PTR(
+            unsafe.Pointer(&info),
+        ),
+        &infoLen,
+        C.CK_IBM_XCPQ_DOMAIN,
+        0,
+        C.target_t(target),
+    )
+
+    if rv != C.CKR_OK {
+        return fmt.Errorf(
+            "m_get_xcp_info(CK_IBM_XCPQ_DOMAIN) failed: 0x%x",
+            uint64(rv),
+        )
+    }
+
+    wk := C.GoBytes(
+        unsafe.Pointer(&info.wk[0]),
+        C.XCP_KEYCSUM_BYTES,
+    )
+
+    nextwk := C.GoBytes(
+        unsafe.Pointer(&info.nextwk[0]),
+        C.XCP_KEYCSUM_BYTES,
+    )
+
+    mode := C.GoBytes(
+        unsafe.Pointer(&info.mode[0]),
+        8,
+    )
+
+    /*
+     * Build exactly what Java expects in getResponse(0):
+     *
+     *  0..3   domain
+     *  4..35  current WK VP
+     * 36..67  pending WK VP
+     * 68..71  flags
+     * 72..    mode
+     */
+    response := make([]byte, 0, 80)
+
+    var tmp [4]byte
+
+    binary.BigEndian.PutUint32(
+        tmp[:],
+        uint32(info.domain),
+    )
+
+    response = append(response, tmp[:]...)
+    response = append(response, wk...)
+    response = append(response, nextwk...)
+
+    binary.BigEndian.PutUint32(
+        tmp[:],
+        uint32(info.flags),
+    )
+
+    response = append(response, tmp[:]...)
+    response = append(response, mode...)
+
+    fmt.Printf(
+        "Domain info payload HEX : %x\n",
+        response,
+    )
+
+    return nil
+}
 
 type XCPAdminRequest struct {
 	FunctionID     []byte
@@ -272,11 +519,11 @@ func executeRawDER(
 
 	fmt.Printf("Target domain      : %d\n", domain)
 	fmt.Printf("DER length         : %d bytes\n", len(derBytes))
-	fmt.Printf("AdmFunctionId      : %x\n", block.AdmFunctionId)
-	fmt.Printf("AdminDomain        : %x\n", block.Domain)
-	fmt.Printf("ModuleIdentifier   : %x\n", block.ModuleIdentifier)
+//	fmt.Printf("AdmFunctionId      : %x\n", block.AdmFunctionId)
+//	fmt.Printf("AdminDomain        : %x\n", block.Domain)
+//	fmt.Printf("ModuleIdentifier   : %x\n", block.ModuleIdentifier)
 	fmt.Printf("TransactionCtr     : %x\n", block.TransactionCtr)
-	fmt.Printf("Payload length     : %d bytes\n", len(block.Payload))
+//	fmt.Printf("Payload length     : %d bytes\n", len(block.Payload))
 
 	fmt.Println()
 
@@ -285,8 +532,8 @@ func executeRawDER(
 		fmt.Println("Signatures length   : 0")
 	} else {
 		fmt.Println("Mode                : SIGNED")
-		fmt.Printf("Signatures length   : %d bytes\n", len(signatureBytes))
-		fmt.Printf("Signatures DER      : %x\n", signatureBytes)
+//		fmt.Printf("Signatures length   : %d bytes\n", len(signatureBytes))
+//		fmt.Printf("Signatures DER      : %x\n", signatureBytes)
 	}
 
 	/*
@@ -308,7 +555,7 @@ func executeRawDER(
 
 	fmt.Println()
 	fmt.Println("m_admin succeeded")
-	fmt.Printf("Response length     : %d bytes\n", len(response))
+//	fmt.Printf("Response length     : %d bytes\n", len(response))
 	fmt.Printf("Response DER        : %x\n", response)
 
 	var rspBlock ep11.AdminResponseBlock
@@ -408,6 +655,19 @@ func main() {
         	); err != nil {
         		log.Fatal(err)
         	}
+
+        case "domaininfo":
+        
+            if len(args) != 0 {
+                log.Fatalf(
+                    "usage: %s <control-domain> <domain> domaininfo",
+                    os.Args[0],
+                )
+            }
+        
+            if err := queryDomainInfo(target, domain); err != nil {
+                log.Fatal(err)
+            }
 
 	default:
 

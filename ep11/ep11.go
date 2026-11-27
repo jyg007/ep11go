@@ -542,7 +542,8 @@ func EP11admin(target C.target_t, command, signatures []byte) ([]byte, error) {
         response1 := make([]byte, MAX_BLOB_SIZE)
 	response1C :=  (*C.uchar)(unsafe.Pointer(&response1[0]))
         response1lenC := C.ulong(len(response1))
-
+	
+	//fmt.Printf("%x\n",command)
 	//commandC :=(*C.uchar)(C.CBytes(command))
 	commandC := C.CBytes(command)
 	if commandC == nil && len(command) != 0 {
