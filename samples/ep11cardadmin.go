@@ -220,10 +220,12 @@ func getattr(target ep11.Target_t) ( []byte, error)  {
 }
 
 func zero(target ep11.Target_t, keyBytes []byte) (  error)  {
+/*
         _ , err := ep11.ModuleAdminCommand(target, C.XCP_ADM_ZEROIZE,nil,[][]byte{keyBytes})        
         if err != nil {    
             return err
         } 
+*/
         return nil
 }
 
@@ -296,6 +298,8 @@ func main() {
 	        PrintAdminAttributes(param)
 
 	case "zero":
+		fmt.Printf("Use HMC zeroify action instead\n")
+/*
                 keyBytes, err := ep11.LoadKeyBytes(args)
                 if err != nil {
                         log.Fatal(err)
@@ -304,7 +308,7 @@ func main() {
                 if err != nil {
                         log.Fatal(err)
                 }
-
+*/
         
         default:
                 log.Fatalf("unknown action: %q (expected add, list, or remove)", action)

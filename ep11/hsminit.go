@@ -52,7 +52,7 @@ func HsmInit(input string) Target_t {
 		log.Printf("Invalid numbers in: %s", pair)
 		continue
 	}
-	fmt.Printf("Initializing adapter %02d and domain %02d\n", adapter, domain)
+	//fmt.Printf("Initializing adapter %02d and domain %02d\n", adapter, domain)
     	module.module_nr = C.uint(adapter)
 
 	for i := range module.domainmask {
