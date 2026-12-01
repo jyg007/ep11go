@@ -5,25 +5,25 @@ import "encoding/asn1"
 type MechanismValue uint64
 
 const (
-        // Maximum Key Size
-        MAX_BLOB_SIZE = 9216
+	// Maximum Key Size
+	MAX_BLOB_SIZE = 9216
 
-        MAX_CSUMSIZE = 64
+	MAX_CSUMSIZE = 64
 
-        // Max block size of block ciphers
-        MAX_BLOCK_SIZE = 256 / 8
-        AES_BLOCK_SIZE = 16
-        DES_BLOCK_SIZE = 8
+	// Max block size of block ciphers
+	MAX_BLOCK_SIZE = 256 / 8
+	AES_BLOCK_SIZE = 16
+	DES_BLOCK_SIZE = 8
 
-        // Max digest output bytes
-        MAX_DIGEST_BYTES = 512 / 8 
+	// Max digest output bytes
+	MAX_DIGEST_BYTES = 512 / 8
 
-        // MAX_DIGEST_STATE_BYTES is the maximum size of wrapped digest state blobs
-        //   -- Section 10.1 Function descriptions, EP11 design Document
-        MAX_DIGEST_STATE_BYTES = 1024
-        MAX_CRYPT_STATE_BYTES  = 8192
+	// MAX_DIGEST_STATE_BYTES is the maximum size of wrapped digest state blobs
+	//   -- Section 10.1 Function descriptions, EP11 design Document
+	MAX_DIGEST_STATE_BYTES = 1024
+	MAX_CRYPT_STATE_BYTES  = 8192
 
-        CK_UNAVAILABLE_INFORMATION uint64 = 0xFFFFFFFFFFFFFFFF
+	CK_UNAVAILABLE_INFORMATION uint64 = 0xFFFFFFFFFFFFFFFF
 
 	CKM_RSA_PKCS_KEY_PAIR_GEN          MechanismValue = 0x00000000
 	CKM_RSA_PKCS                       MechanismValue = 0x00000001
@@ -403,7 +403,6 @@ const (
 	CKM_IBM_CPACF_WRAP                 MechanismValue = CKM_VENDOR_DEFINED + 0x60001
 	CKM_IBM_BTC_DERIVE                 MechanismValue = CKM_VENDOR_DEFINED + 0x70001
 	CKM_IBM_ETH_DERIVE                 MechanismValue = CKM_VENDOR_DEFINED + 0x70002
-
 )
 
 var (
@@ -449,15 +448,15 @@ var (
 	OIDDilithiumR3Weak  = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 2, 267, 7, 4, 4}
 	OIDDilithiumR3Rec   = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 2, 267, 7, 6, 5}
 	OIDDilithiumR3VHigh = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 2, 267, 7, 8, 7}
-	OIDML_DSA_44 = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 17}
-	OIDML_DSA_65 = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 18}
-	OIDML_DSA_87 = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 19}
+	OIDML_DSA_44        = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 17}
+	OIDML_DSA_65        = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 18}
+	OIDML_DSA_87        = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 19}
 
 	// Supported Kyber round 2 strengths with SHAKE-128 as PRF
 	OIDKyberR2Rec  = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 2, 267, 5, 3, 3}
 	OIDKyberR2High = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 2, 267, 5, 4, 4}
-	OIDML_KEM_512 = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 4, 1}
-	OIDML_KEM_768 = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 4, 2}
+	OIDML_KEM_512  = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 4, 1}
+	OIDML_KEM_768  = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 4, 2}
 	OIDML_KEM_1024 = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 4, 3}
 
 	// Supported BLS12-381 OIDs

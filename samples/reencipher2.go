@@ -45,15 +45,15 @@ func main() {
 
 	keyTemplate := ep11.Attributes{
 		C.CKA_VALUE_LEN: 16,
-		C.CKA_UNWRAP:   false,
-		C.CKA_ENCRYPT:  true,
+		C.CKA_UNWRAP:    false,
+		C.CKA_ENCRYPT:   true,
 	}
 
 	// Generate AES keys
 	aeskeys := make([]ep11.KeyBlob, numKeys)
 	startTime := time.Now()
 	for i := 0; i < numKeys; i++ {
-		aeskey, _ ,_:= ep11.GenerateKey(target, ep11.Mech(C.CKM_AES_KEY_GEN, nil), keyTemplate)
+		aeskey, _, _ := ep11.GenerateKey(target, ep11.Mech(C.CKM_AES_KEY_GEN, nil), keyTemplate)
 		aeskeys[i] = aeskey
 	}
 	generationTime := time.Since(startTime)
@@ -92,4 +92,3 @@ func main() {
 	reencipherTime := time.Since(startTime)
 	fmt.Printf("Time taken to reencipher %d keys using %d threads: %v\n", numKeys, numThreads, reencipherTime)
 }
-

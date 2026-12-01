@@ -15,23 +15,23 @@ import "C"
 import "fmt"
 import "encoding/hex"
 import "github.com/jyg007/ep11go/ep11"
-import  "crypto/sha256"
+import "crypto/sha256"
 import "os"
 
-func main() { 
-       target := ep11.HsmInit("3.19") 
+func main() {
+	target := ep11.HsmInit("3.19")
 
-    pk := make([]byte, hex.DecodedLen(len(os.Args[3])))
-    hex.Decode(pk, []byte(os.Args[3]))
+	pk := make([]byte, hex.DecodedLen(len(os.Args[3])))
+	hex.Decode(pk, []byte(os.Args[3]))
 
-    sign := make([]byte, hex.DecodedLen(len(os.Args[2])))
-    hex.Decode(sign, []byte(os.Args[2]))
+	sign := make([]byte, hex.DecodedLen(len(os.Args[2])))
+	hex.Decode(sign, []byte(os.Args[2]))
 
-    signData := sha256.Sum256([]byte(os.Args[1]))
+	signData := sha256.Sum256([]byte(os.Args[1]))
 
-    res := ep11.VerifySingle(target, ep11.Mech(C.CKM_IBM_ECDSA_OTHER,ep11.NewECSGParams(C.ECSG_IBM_BLS)),pk,signData[:],sign[:])
+	res := ep11.VerifySingle(target, ep11.Mech(C.CKM_IBM_ECDSA_OTHER, ep11.NewECSGParams(C.ECSG_IBM_BLS)), pk, signData[:], sign[:])
 
-    if res == nil {
+	if res == nil {
 		fmt.Printf("Signarture verified\n")
 	} else {
 		fmt.Println(res)

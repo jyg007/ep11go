@@ -3,7 +3,7 @@ package main
 import (
 	"encoding/asn1"
 	"encoding/hex"
-        "encoding/pem"
+	"encoding/pem"
 	"fmt"
 	"os"
 )

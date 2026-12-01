@@ -1,7 +1,7 @@
 package main
 
 /*
-#cgo CFLAGS: -I/usr/include/ep11 -I/usr/include/opencryptoki 
+#cgo CFLAGS: -I/usr/include/ep11 -I/usr/include/opencryptoki
 #include <stdint.h>
 #include <ep11.h>
 #include <stdlib.h>
@@ -11,28 +11,27 @@ import "C"
 import "github.com/jyg007/ep11go/ep11"
 import (
 	"fmt"
+	"log"
 	"os"
 	"unsafe"
-	"log"
 )
 
 //##########################################################################################################################################################################################
 //##########################################################################################################################################################################################
 
 func main() {
-  hsmTarget := os.Getenv("EP11_IBM_TARGET_HSM")
-    if hsmTarget == "" {
-         log.Fatalf("EP11_IBM_TARGET_HSM not set")
-    }
-    target := ep11.HsmInit(hsmTarget)
- 
+	hsmTarget := os.Getenv("EP11_IBM_TARGET_HSM")
+	if hsmTarget == "" {
+		log.Fatalf("EP11_IBM_TARGET_HSM not set")
+	}
+	target := ep11.HsmInit(hsmTarget)
 
-       var domain_info C.CK_IBM_DOMAIN_INFO
-        domain_info_len := C.CK_ULONG(unsafe.Sizeof(domain_info))
+	var domain_info C.CK_IBM_DOMAIN_INFO
+	domain_info_len := C.CK_ULONG(unsafe.Sizeof(domain_info))
 
-        rv := C.m_get_xcp_info(C.CK_VOID_PTR(unsafe.Pointer(&domain_info)), &domain_info_len, C.CK_IBM_XCPQ_DOMAIN, 0, C.target_t(target))
-        if (rv != C.CKR_OK) {
-        	fmt.Printf(
+	rv := C.m_get_xcp_info(C.CK_VOID_PTR(unsafe.Pointer(&domain_info)), &domain_info_len, C.CK_IBM_XCPQ_DOMAIN, 0, C.target_t(target))
+	if rv != C.CKR_OK {
+		fmt.Printf(
 			"Failed to query domain information m_get_xcp_info rc: 0x%x\n",
 			uint64(rv),
 		)
@@ -68,5 +67,3 @@ func main() {
 
 	fmt.Printf("  size       : %d bytes\n", domain_info_len)
 }
-
-

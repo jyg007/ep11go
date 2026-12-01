@@ -1,7 +1,7 @@
-package  ep11
+package ep11
 
 /*
-#cgo CFLAGS: -I/usr/include/ep11 -I/usr/include/opencryptoki 
+#cgo CFLAGS: -I/usr/include/ep11 -I/usr/include/opencryptoki
 #include <stdint.h>
 #include <ep11.h>
 
@@ -9,25 +9,23 @@ package  ep11
 import "C"
 import (
 	"bytes"
+	"crypto/aes"
 	"crypto/ecdsa"
-	"crypto/x509"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/binary"
-	"fmt"
-	"crypto/aes"
 	"errors"
+	"fmt"
 	"unsafe"
 )
 
-
 //##########################################################################################################################################################################################
 //##########################################################################################################################################################################################
-
 
 const (
-	XCP_LOGIN_ALG_F2021  = 2
+	XCP_LOGIN_ALG_F2021    = 2
 	XCP_LOGIN_IMPR_EC_P521 = 2
 	// AES wrapping key length
 	XCP_WK_BYTES = 32 // 256-bit AES key
@@ -42,16 +40,17 @@ const (
 	XCP_SESSION_MAC1_BYTES = 64 / 8 // 8 bytes
 
 	// full v1 (FIPS/2021) PIN blob size
-	XCP_PINBLOB_V1_BYTES = XCP_WK_BYTES + XCP_SESSION_SALT_BYTES + XCP_SESSION_MAC1_BYTES // 32+16+8=56
+	XCP_PINBLOB_V1_BYTES    = XCP_WK_BYTES + XCP_SESSION_SALT_BYTES + XCP_SESSION_MAC1_BYTES // 32+16+8=56
 	EP11_PINBLOB_MARKER_OFS = 4
-	EP11_PINBLOB_V1_MARKER = 0xab
+	EP11_PINBLOB_V1_MARKER  = 0xab
 
 	FNID_LoginExtended  = 43
 	FNID_LogoutExtended = 44
 )
+
 var OIDIBMmiscEP11SessionInfo = []byte{
-    0x06, 0x0c, 0x2b, 0x06, 0x01, 0x04, 0x01,
-    0x02, 0x82, 0x0b, 0x87, 0x67, 0x04, 0x01,
+	0x06, 0x0c, 0x2b, 0x06, 0x01, 0x04, 0x01,
+	0x02, 0x82, 0x0b, 0x87, 0x67, 0x04, 0x01,
 }
 
 // nonce structure
@@ -128,7 +127,6 @@ func uint64ToBytes(t uint64) []byte {
 	return b
 }
 
-
 // aes256KWPDecrypt performs RFC5649 AES-256 key unwrap with padding
 func aes256KWPDecrypt(key []byte, ciphertext []byte) ([]byte, error) {
 	if len(key) != 32 {
@@ -196,8 +194,6 @@ func aes256KWPDecrypt(key []byte, ciphertext []byte) ([]byte, error) {
 	return out[:msgLen], nil
 }
 
-
-
 // derivePinblobKey mirrors derive_pinblob_key() from C
 func derivePinblobKey(pinblob []byte, pin []byte) ([]byte, error) {
 
@@ -240,7 +236,6 @@ func derivePinblobKey(pinblob []byte, pin []byte) ([]byte, error) {
 	return key, nil
 }
 
-
 // ECDHDerive derives a shared secret from our private key and the peer's public key.
 // This mirrors EVP_PKEY_derive in C.
 func ECDHDerive(priv *ecdsa.PrivateKey, peerPub *ecdsa.PublicKey) ([]byte, error) {
@@ -272,52 +267,52 @@ func ECDHDerive(priv *ecdsa.PrivateKey, peerPub *ecdsa.PublicKey) ([]byte, error
 // - fieldLen: total bytes consumed (tag + length + payload)
 // - error if decoding fails
 func berDecodeSequence(input []byte) (data []byte, fieldLen int, err error) {
-    if len(input) < 2 {
-        return nil, 0, fmt.Errorf("input too short")
-    }
-    if input[0] != 0x30 { // SEQUENCE tag
-        return nil, 0, fmt.Errorf("not a SEQUENCE")
-    }
+	if len(input) < 2 {
+		return nil, 0, fmt.Errorf("input too short")
+	}
+	if input[0] != 0x30 { // SEQUENCE tag
+		return nil, 0, fmt.Errorf("not a SEQUENCE")
+	}
 
-    var length int
-    var headerLen int
+	var length int
+	var headerLen int
 
-    if input[1]&0x80 == 0 { // short form
-        length = int(input[1] & 0x7F)
-        headerLen = 2
-    } else { // long form
-        lengthOctets := int(input[1] & 0x7F)
-        switch lengthOctets {
-        case 1:
-            if len(input) < 3 {
-                return nil, 0, fmt.Errorf("input too short for 1-length octet")
-            }
-            length = int(input[2])
-            headerLen = 3
-        case 2:
-            if len(input) < 4 {
-                return nil, 0, fmt.Errorf("input too short for 2-length octets")
-            }
-            length = int(input[2])<<8 | int(input[3])
-            headerLen = 4
-        case 3:
-            if len(input) < 5 {
-                return nil, 0, fmt.Errorf("input too short for 3-length octets")
-            }
-            length = int(input[2])<<16 | int(input[3])<<8 | int(input[4])
-            headerLen = 5
-        default:
-            return nil, 0, fmt.Errorf("length octets > 3 not supported")
-        }
-    }
+	if input[1]&0x80 == 0 { // short form
+		length = int(input[1] & 0x7F)
+		headerLen = 2
+	} else { // long form
+		lengthOctets := int(input[1] & 0x7F)
+		switch lengthOctets {
+		case 1:
+			if len(input) < 3 {
+				return nil, 0, fmt.Errorf("input too short for 1-length octet")
+			}
+			length = int(input[2])
+			headerLen = 3
+		case 2:
+			if len(input) < 4 {
+				return nil, 0, fmt.Errorf("input too short for 2-length octets")
+			}
+			length = int(input[2])<<8 | int(input[3])
+			headerLen = 4
+		case 3:
+			if len(input) < 5 {
+				return nil, 0, fmt.Errorf("input too short for 3-length octets")
+			}
+			length = int(input[2])<<16 | int(input[3])<<8 | int(input[4])
+			headerLen = 5
+		default:
+			return nil, 0, fmt.Errorf("length octets > 3 not supported")
+		}
+	}
 
-    if headerLen+length > len(input) {
-        return nil, 0, fmt.Errorf("sequence length mismatch")
-    }
+	if headerLen+length > len(input) {
+		return nil, 0, fmt.Errorf("sequence length mismatch")
+	}
 
-    data = input[headerLen : headerLen+length]
-    fieldLen = headerLen + length
-    return data, fieldLen, nil
+	data = input[headerLen : headerLen+length]
+	fieldLen = headerLen + length
+	return data, fieldLen, nil
 }
 
 // berDecodeOctetString parses a DER OCTET STRING from input.
@@ -326,73 +321,72 @@ func berDecodeSequence(input []byte) (data []byte, fieldLen int, err error) {
 // - fieldLen: total bytes consumed (tag + length + payload)
 // - error if decoding fails
 func berDecodeOctetString(input []byte) (data []byte, fieldLen int, err error) {
-    if len(input) < 2 {
-        return nil, 0, fmt.Errorf("input too short")
-    }
-    if input[0] != 0x04 { // OCTET STRING tag
-        return nil, 0, fmt.Errorf("not an OCTET STRING")
-    }
+	if len(input) < 2 {
+		return nil, 0, fmt.Errorf("input too short")
+	}
+	if input[0] != 0x04 { // OCTET STRING tag
+		return nil, 0, fmt.Errorf("not an OCTET STRING")
+	}
 
-    var length int
-    var headerLen int
+	var length int
+	var headerLen int
 
-    if input[1]&0x80 == 0 { // short form
-        length = int(input[1] & 0x7F)
-        headerLen = 2
-    } else { // long form
-        lengthOctets := int(input[1] & 0x7F)
-        switch lengthOctets {
-        case 1:
-            if len(input) < 3 {
-                return nil, 0, fmt.Errorf("input too short for 1-length octet")
-            }
-            length = int(input[2])
-            headerLen = 3
-        case 2:
-            if len(input) < 4 {
-                return nil, 0, fmt.Errorf("input too short for 2-length octets")
-            }
-            length = int(input[2])<<8 | int(input[3])
-            headerLen = 4
-        case 3:
-            if len(input) < 5 {
-                return nil, 0, fmt.Errorf("input too short for 3-length octets")
-            }
-            length = int(input[2])<<16 | int(input[3])<<8 | int(input[4])
-            headerLen = 5
-        default:
-            return nil, 0, fmt.Errorf("length octets > 3 not supported")
-        }
-    }
+	if input[1]&0x80 == 0 { // short form
+		length = int(input[1] & 0x7F)
+		headerLen = 2
+	} else { // long form
+		lengthOctets := int(input[1] & 0x7F)
+		switch lengthOctets {
+		case 1:
+			if len(input) < 3 {
+				return nil, 0, fmt.Errorf("input too short for 1-length octet")
+			}
+			length = int(input[2])
+			headerLen = 3
+		case 2:
+			if len(input) < 4 {
+				return nil, 0, fmt.Errorf("input too short for 2-length octets")
+			}
+			length = int(input[2])<<8 | int(input[3])
+			headerLen = 4
+		case 3:
+			if len(input) < 5 {
+				return nil, 0, fmt.Errorf("input too short for 3-length octets")
+			}
+			length = int(input[2])<<16 | int(input[3])<<8 | int(input[4])
+			headerLen = 5
+		default:
+			return nil, 0, fmt.Errorf("length octets > 3 not supported")
+		}
+	}
 
-    if headerLen+length > len(input) {
-        return nil, 0, fmt.Errorf("octet string length mismatch")
-    }
+	if headerLen+length > len(input) {
+		return nil, 0, fmt.Errorf("octet string length mismatch")
+	}
 
-    data = input[headerLen : headerLen+length]
-    fieldLen = headerLen + length
-    return data, fieldLen, nil
+	data = input[headerLen : headerLen+length]
+	fieldLen = headerLen + length
+	return data, fieldLen, nil
 }
 
-
 // Go version of get_login_importer_key
-func getLoginImporterKey(target Target_t) (ski [C.XCP_CERTHASH_BYTES]byte, tcounter [C.XCP_ADMCTR_BYTES]byte, ecPub *ecdsa.PublicKey , err error) {
+func getLoginImporterKey(target Target_t) (ski [C.XCP_CERTHASH_BYTES]byte, tcounter [C.XCP_ADMCTR_BYTES]byte, ecPub *ecdsa.PublicKey, err error) {
 
 	var res [C.XCP_LOGIN_IMPR_MAX_SIZE]byte
 	resLen := C.CK_ULONG(len(res))
-        rv := C.m_get_xcp_info(C.CK_VOID_PTR(unsafe.Pointer(&res)), &resLen, C.CK_IBM_XCPQ_LOGIN_IMPORTER, C.XCP_LOGIN_ALG_F2021, C.target_t(target))
+	rv := C.m_get_xcp_info(C.CK_VOID_PTR(unsafe.Pointer(&res)), &resLen, C.CK_IBM_XCPQ_LOGIN_IMPORTER, C.XCP_LOGIN_ALG_F2021, C.target_t(target))
 	//fmt.Printf("Raw m_get_xcp_info data: %x\n", res[:resLen])
-        if (rv != C.CKR_OK) {
-                fmt.Printf("Failed to query domain information m_get_xcp_info rc: 0x%lx",  rv)
+	if rv != C.CKR_OK {
+		fmt.Printf("Failed to query domain information m_get_xcp_info rc: 0x%lx", rv)
 		err = toError(rv)
 
-                return 
-        }
+		return
+	}
 
 	data, _, err := berDecodeSequence(res[:])
 	if err != nil {
 		fmt.Println("berDecodeSequence failed:", err)
-		return 
+		return
 	}
 
 	var skiField, spki, cnt []byte
@@ -400,18 +394,18 @@ func getLoginImporterKey(target Target_t) (ski [C.XCP_CERTHASH_BYTES]byte, tcoun
 	skiField, fieldLen, err := berDecodeOctetString(data)
 	if err != nil {
 		fmt.Println("berDecodeOctetString (SKI) failed:", err)
-		return 
+		return
 	}
 	data = data[fieldLen:]
 
-	spki, fieldLen,  err = berDecodeOctetString(data)
+	spki, fieldLen, err = berDecodeOctetString(data)
 	if err != nil {
 		fmt.Println("berDecodeOctetString (SPKI) failed:", err)
 		return
 	}
 	data = data[fieldLen:]
 
-	cnt, fieldLen,  err = berDecodeOctetString(data)
+	cnt, fieldLen, err = berDecodeOctetString(data)
 	if err != nil {
 		fmt.Println("berDecodeOctetString (TCounter) failed:", err)
 		return
@@ -439,13 +433,13 @@ func getLoginImporterKey(target Target_t) (ski [C.XCP_CERTHASH_BYTES]byte, tcoun
 	}
 
 	var ok bool
-	ecPub,ok  = pubKey.(*ecdsa.PublicKey)
+	ecPub, ok = pubKey.(*ecdsa.PublicKey)
 	if !ok {
 		fmt.Println("SPKI is not ECDSA public key")
-		return 
+		return
 	}
 
-	return 
+	return
 }
 
 // KDFSP80056CSHA256 derives a 256-bit AES key from the shared secret and local EC private key
@@ -552,73 +546,71 @@ func berEncodeOctetString(data []byte) ([]byte, error) {
 // ecPriv: local EC private key
 // If lengthOnly is true, returns only the length without allocating the buffer
 func createLoginRecipient(ski []byte, ecPriv *ecdsa.PrivateKey, lengthOnly bool) ([]byte, error) {
-    if len(ski) != C.XCP_CERTHASH_BYTES {
-        return nil, fmt.Errorf("invalid SKI length: got %d, expected %d", len(ski), C.XCP_CERTHASH_BYTES)
-    }
+	if len(ski) != C.XCP_CERTHASH_BYTES {
+		return nil, fmt.Errorf("invalid SKI length: got %d, expected %d", len(ski), C.XCP_CERTHASH_BYTES)
+	}
 
-    // 1. Version (uint32, big-endian)
-    version := make([]byte, 4)
-    binary.BigEndian.PutUint32(version, 1)
+	// 1. Version (uint32, big-endian)
+	version := make([]byte, 4)
+	binary.BigEndian.PutUint32(version, 1)
 
-    // 2. Encode SPKI from EC private key
-    spki := []byte{}
-    if !lengthOnly {
-        spkiDer, err := x509.MarshalPKIXPublicKey(&ecPriv.PublicKey)
-        if err != nil {
-            return nil, fmt.Errorf("failed to marshal SPKI: %w", err)
-        }
-        spki = spkiDer
-    }
+	// 2. Encode SPKI from EC private key
+	spki := []byte{}
+	if !lengthOnly {
+		spkiDer, err := x509.MarshalPKIXPublicKey(&ecPriv.PublicKey)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal SPKI: %w", err)
+		}
+		spki = spkiDer
+	}
 
-    // 3. BER encode each OCTET STRING
-    v1OS, err := berEncodeOctetString(version)
-    if err != nil {
-        return nil, fmt.Errorf("berEncodeOctetString (version) failed: %w", err)
-    }
+	// 3. BER encode each OCTET STRING
+	v1OS, err := berEncodeOctetString(version)
+	if err != nil {
+		return nil, fmt.Errorf("berEncodeOctetString (version) failed: %w", err)
+	}
 
-    skiOS, err := berEncodeOctetString(ski)
-    if err != nil {
-        return nil, fmt.Errorf("berEncodeOctetString (SKI) failed: %w", err)
-    }
+	skiOS, err := berEncodeOctetString(ski)
+	if err != nil {
+		return nil, fmt.Errorf("berEncodeOctetString (SKI) failed: %w", err)
+	}
 
-    spkiOS, err := berEncodeOctetString(spki)
-    if err != nil {
-        return nil, fmt.Errorf("berEncodeOctetString (SPKI) failed: %w", err)
-    }
+	spkiOS, err := berEncodeOctetString(spki)
+	if err != nil {
+		return nil, fmt.Errorf("berEncodeOctetString (SPKI) failed: %w", err)
+	}
 
-    // 4. Concatenate the components
-    dataLen := len(v1OS) + len(skiOS) + len(spkiOS)
-    var data []byte
-    if !lengthOnly {
-        data = make([]byte, 0, dataLen)
-        data = append(data, v1OS...)
-        data = append(data, skiOS...)
-        data = append(data, spkiOS...)
-    }
+	// 4. Concatenate the components
+	dataLen := len(v1OS) + len(skiOS) + len(spkiOS)
+	var data []byte
+	if !lengthOnly {
+		data = make([]byte, 0, dataLen)
+		data = append(data, v1OS...)
+		data = append(data, skiOS...)
+		data = append(data, spkiOS...)
+	}
 
-    // 5. BER encode the whole SEQUENCE
-    seq, err := berEncodeSequence(data)
-    if err != nil {
-        return nil, fmt.Errorf("berEncodeSequence failed: %w", err)
-    }
+	// 5. BER encode the whole SEQUENCE
+	seq, err := berEncodeSequence(data)
+	if err != nil {
+		return nil, fmt.Errorf("berEncodeSequence failed: %w", err)
+	}
 
-    return seq, nil
+	return seq, nil
 }
-
-
 
 // CreateLoginExtendedInfo constructs the extended login info sequence
 func CreateLoginExtendedInfo(ski []byte, ecPrivKey interface{}) ([]byte, error) {
 	var err error
 	//lengthOnly := false // we always allocate a buffer in Go
 
-ecPriv, ok := ecPrivKey.(*ecdsa.PrivateKey)
-if !ok {
-    return nil, fmt.Errorf("ecPrivKey is not *ecdsa.PrivateKey")
-}
+	ecPriv, ok := ecPrivKey.(*ecdsa.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("ecPrivKey is not *ecdsa.PrivateKey")
+	}
 
 	// 1. Encode recipient info (stub, in C it's create_login_recipient)
-	recipient, err := createLoginRecipient(ski, ecPriv,false)
+	recipient, err := createLoginRecipient(ski, ecPriv, false)
 	if err != nil {
 		return nil, fmt.Errorf("createLoginRecipient failed: %w", err)
 	}
@@ -631,14 +623,14 @@ if !ok {
 
 	// 3. Encode algorithm (loginAlg as big-endian)
 	algBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(algBytes,  C.XCP_LOGIN_ALG_F2021)
+	binary.BigEndian.PutUint32(algBytes, C.XCP_LOGIN_ALG_F2021)
 	algOS, err := berEncodeOctetString(algBytes)
 	if err != nil {
 		return nil, fmt.Errorf("berEncodeOctetString (ALG) failed: %w", err)
 	}
 
 	// 4. Encode parent session ID (may be nil)
-	var parentID []byte	
+	var parentID []byte
 	if parentID == nil {
 		parentID = make([]byte, C.XCP_WK_BYTES)
 	}
@@ -671,9 +663,8 @@ if !ok {
 	return berEncodeSequence(data)
 }
 
-
 // stubbed function: do_LoginExtended
-func doLoginExtended( FNoperation int, pin []byte, target Target_t) ([]byte, error) {
+func doLoginExtended(FNoperation int, pin []byte, target Target_t) ([]byte, error) {
 
 	// prepare nonce
 	var n nonceT
@@ -687,9 +678,9 @@ func doLoginExtended( FNoperation int, pin []byte, target Target_t) ([]byte, err
 	curve := elliptic.P521()
 	localECPrivKey, err := ecdsa.GenerateKey(curve, rand.Reader)
 	if err != nil {
-                  fmt.Errorf("ecdsa.GenerateKey failed: %w", err)
-		  return nil, err
-        }
+		fmt.Errorf("ecdsa.GenerateKey failed: %w", err)
+		return nil, err
+	}
 
 	var peerSKI [C.XCP_CERTHASH_BYTES]byte
 	var tCounter [C.XCP_ADMCTR_BYTES]byte
@@ -699,7 +690,7 @@ func doLoginExtended( FNoperation int, pin []byte, target Target_t) ([]byte, err
 	// 1. Get the login importer key
 	peerSKI, tCounter, peerECPubKey, err := getLoginImporterKey(target)
 	if err != nil {
-	    return nil, fmt.Errorf("getLoginImporterKey failed: %w", err)
+		return nil, fmt.Errorf("getLoginImporterKey failed: %w", err)
 	}
 
 	//fmt.Printf("tcounter: %x\n", tCounter[:])
@@ -707,20 +698,20 @@ func doLoginExtended( FNoperation int, pin []byte, target Target_t) ([]byte, err
 	// 2. ECDH derive shared secret
 	sharedSecret, err = ECDHDerive(localECPrivKey, peerECPubKey)
 	if err != nil {
-	    return nil, fmt.Errorf("ecdhDerive failed: %w", err)
+		return nil, fmt.Errorf("ecdhDerive failed: %w", err)
 	}
 
 	// 3. Key derivation using SP800-56c SHA-256
-	sharedKey, err = KDFSP80056CSHA256(localECPrivKey, sharedSecret )
+	sharedKey, err = KDFSP80056CSHA256(localECPrivKey, sharedSecret)
 	if err != nil {
-	    return nil, fmt.Errorf("kdfSP800_56cSHA256 failed: %w", err)
+		return nil, fmt.Errorf("kdfSP800_56cSHA256 failed: %w", err)
 	}
-	//fmt.Printf("sharedKey: %x\n", sharedKey) 
-   
-        extendedInfo, err := CreateLoginExtendedInfo(peerSKI[:], localECPrivKey)
+	//fmt.Printf("sharedKey: %x\n", sharedKey)
+
+	extendedInfo, err := CreateLoginExtendedInfo(peerSKI[:], localECPrivKey)
 	if err != nil {
-	    fmt.Printf("createLoginExtendedInfo failed: %v\n", err)
-	    return nil, err // equivalent to 'goto done' in C
+		fmt.Printf("createLoginExtendedInfo failed: %v\n", err)
+		return nil, err // equivalent to 'goto done' in C
 	}
 
 	// extendedInfo now contains the BER-encoded extended login info
@@ -729,47 +720,47 @@ func doLoginExtended( FNoperation int, pin []byte, target Target_t) ([]byte, err
 
 	paddedPin, err := CreatePaddedPIN(pin, tCounter[:], FNoperation)
 	if err != nil {
-	    // Equivalent of "goto done;" in C
-	    return nil, fmt.Errorf("createPaddedPIN failed: %w", err)
+		// Equivalent of "goto done;" in C
+		return nil, fmt.Errorf("createPaddedPIN failed: %w", err)
 	}
 
 	// paddedPin now contains the BER-encoded PIN
 	//paddedPinLen := len(paddedPin)
 	//fmt.Printf("Padded PIN (%d bytes): %x\n", paddedPinLen, paddedPin)
 	//encPaddedPin, err := EncryptPaddedPINOpenSSL(sharedKey,paddedPin )
-	encPaddedPin, err := aes256KWPEncrypt(sharedKey,paddedPin )
+	encPaddedPin, err := aes256KWPEncrypt(sharedKey, paddedPin)
 	if err != nil {
-	    return nil, fmt.Errorf("EncryptPaddedPIN failed: %w", err)
+		return nil, fmt.Errorf("EncryptPaddedPIN failed: %w", err)
 	}
 
 	// Call the C function
 	var encPinBlob [C.XCP_PINBLOB_V1_BYTES]C.CK_BYTE
 	encPinBlobLen := C.CK_ULONG(len(encPinBlob))
 
-	switch(FNoperation) {
+	switch FNoperation {
 	case FNID_LoginExtended:
 		// Call m_LoginExtended
 		rc := C.m_LoginExtended(
 			(*C.CK_BYTE)(&encPaddedPin[0]), C.CK_ULONG(len(encPaddedPin)),
-	        	(*C.uchar)(unsafe.Pointer(&nonceBytes[0])), C.size_t(len(nonceBytes)),
-	                (*C.uchar)(unsafe.Pointer(&extendedInfo[0])), C.size_t(len(extendedInfo)),
+			(*C.uchar)(unsafe.Pointer(&nonceBytes[0])), C.size_t(len(nonceBytes)),
+			(*C.uchar)(unsafe.Pointer(&extendedInfo[0])), C.size_t(len(extendedInfo)),
 			(*C.uchar)(unsafe.Pointer(&encPinBlob[0])), &encPinBlobLen,
-    			C.target_t(target),
+			C.target_t(target),
 		)
 		if rc != C.CKR_OK {
 			fmt.Printf("login extended failed")
-			return  nil, toError(rc)
+			return nil, toError(rc)
 		}
 	case FNID_LogoutExtended:
 		rc := C.m_LogoutExtended(
 			(*C.CK_BYTE)(&encPaddedPin[0]), C.CK_ULONG(len(encPaddedPin)),
-	        	(*C.uchar)(unsafe.Pointer(&nonceBytes[0])), C.size_t(len(nonceBytes)),
-	                (*C.uchar)(unsafe.Pointer(&extendedInfo[0])), C.size_t(len(extendedInfo)),
-    			C.target_t(target),
+			(*C.uchar)(unsafe.Pointer(&nonceBytes[0])), C.size_t(len(nonceBytes)),
+			(*C.uchar)(unsafe.Pointer(&extendedInfo[0])), C.size_t(len(extendedInfo)),
+			C.target_t(target),
 		)
 		if rc != C.CKR_OK {
 			fmt.Printf("logout extended failed")
-			return  nil, toError(rc)
+			return nil, toError(rc)
 		}
 		return nil, nil
 	}
@@ -777,11 +768,11 @@ func doLoginExtended( FNoperation int, pin []byte, target Target_t) ([]byte, err
 	encryptedPINBlob := C.GoBytes(unsafe.Pointer(&encPinBlob[0]), C.int(encPinBlobLen))
 	//fmt.Printf("Encrypted PIN blob: %x\n", encryptedPINBlob)
 
-	clearPinblob, err := aes256KWPDecrypt(sharedKey,encryptedPINBlob)
+	clearPinblob, err := aes256KWPDecrypt(sharedKey, encryptedPINBlob)
 	if err != nil {
 		return nil, err
 	}
-//	fmt.Printf("Decrypted PIN blob: %x\n",clearPinblob )
+	//	fmt.Printf("Decrypted PIN blob: %x\n",clearPinblob )
 
 	pinBlobKey, err := derivePinblobKey(clearPinblob, pin)
 	if err != nil {
@@ -790,27 +781,26 @@ func doLoginExtended( FNoperation int, pin []byte, target Target_t) ([]byte, err
 
 	//fmt.Printf("Decrypted pinblobkey: %x\n", pinBlobKey)
 
-	encPinblob, err := encryptPinblob(clearPinblob,pinBlobKey )
+	encPinblob, err := encryptPinblob(clearPinblob, pinBlobKey)
 	if err != nil {
 		return nil, err
-	}	
-//	fmt.Printf("session key: %x\n",encPinblob)
+	}
+	//	fmt.Printf("session key: %x\n",encPinblob)
 
-	return encPinblob ,nil
+	return encPinblob, nil
 }
 
 func incrementTCounter(tcounter []byte) {
-    for i := len(tcounter) - 1; i >= 0; i-- {
-        tcounter[i]++
-        if tcounter[i] != 0 {
-            break
-        }
-    }
+	for i := len(tcounter) - 1; i >= 0; i-- {
+		tcounter[i]++
+		if tcounter[i] != 0 {
+			break
+		}
+	}
 
-    // Optional debug
-    //fmt.Printf("TCounter after increment: %x\n", tcounter)
+	// Optional debug
+	//fmt.Printf("TCounter after increment: %x\n", tcounter)
 }
-
 
 // Matches aes_256_wrap_pad_encrypt_len()
 func aes256WrapPadEncryptLen(clearLen int) int {
@@ -853,7 +843,6 @@ func encryptPinblob(pinblob []byte, key []byte) ([]byte, error) {
 	return enc, nil
 }
 
-
 // CreatePaddedPIN constructs a padded PIN structure as a BER-encoded SEQUENCE.
 // - pin: user PIN bytes
 // - tcounter: transaction counter (big-endian, e.g., 16 bytes)
@@ -861,7 +850,8 @@ func encryptPinblob(pinblob []byte, key []byte) ([]byte, error) {
 // Returns the BER-encoded PIN bytes or an error.
 func CreatePaddedPIN(pin []byte, tcounter []byte, funcID int) ([]byte, error) {
 	if len(tcounter) != C.XCP_ADMCTR_BYTES {
-		return nil, fmt.Errorf("tcounter length must be %d bytes", C.XCP_ADMCTR_BYTES)	}
+		return nil, fmt.Errorf("tcounter length must be %d bytes", C.XCP_ADMCTR_BYTES)
+	}
 
 	version := make([]byte, 4)
 	binary.BigEndian.PutUint32(version, 1)
@@ -905,14 +895,11 @@ func CreatePaddedPIN(pin []byte, tcounter []byte, funcID int) ([]byte, error) {
 	return seq, nil
 }
 
-
-func EP11Login( pin []byte, target Target_t) ([]byte, error) {
+func EP11Login(pin []byte, target Target_t) ([]byte, error) {
 	return doLoginExtended(FNID_LoginExtended, pin, target)
 }
 
-
-func EP11Logout( pin []byte, target Target_t) ( error) {
-	_,err := doLoginExtended(FNID_LogoutExtended, pin, target)
+func EP11Logout(pin []byte, target Target_t) error {
+	_, err := doLoginExtended(FNID_LogoutExtended, pin, target)
 	return err
 }
-

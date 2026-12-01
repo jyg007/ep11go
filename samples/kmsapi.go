@@ -26,8 +26,8 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
-	_ "github.com/mattn/go-sqlite3"
 	"github.com/jyg007/ep11go/ep11"
+	_ "github.com/mattn/go-sqlite3"
 )
 
 // ===================== GLOBALS =====================
@@ -70,7 +70,6 @@ func initConfig() {
 		listenAddr = "0.0.0.0:" + env
 	}
 }
-
 
 func loadTLSConfig() (*tls.Config, error) {
 	// Get base64 env vars
@@ -120,7 +119,6 @@ func loadTLSConfig() (*tls.Config, error) {
 
 	return tlsConfig, nil
 }
-
 
 // ===================== DATABASE =====================
 func initDB() (*sql.DB, error) {
@@ -406,7 +404,7 @@ func main() {
 	r.HandleFunc("/key", postKeyHandler(db)).Methods("POST")
 	r.HandleFunc("/key", getKeyHandler(db)).Methods("GET")
 
-        tlsConfig, err := loadTLSConfig()
+	tlsConfig, err := loadTLSConfig()
 	if err != nil {
 		log.Fatalf("TLS setup failed: %v", err)
 	}
@@ -420,4 +418,3 @@ func main() {
 	logInfo("Server listening on https://" + listenAddr)
 	log.Fatal(server.ListenAndServeTLS("", ""))
 }
-

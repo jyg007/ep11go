@@ -14,48 +14,49 @@ package main
 import "C"
 import "fmt"
 import "encoding/hex"
+
 //import "encoding/asn1"
 import "github.com/jyg007/ep11go/ep11"
 import "os"
 
-//##########################################################################################################################################################################################
-//##########################################################################################################################################################################################
-func main() { 
-       target := ep11.HsmInit("3.19") 
- 
-       var err error
+// ##########################################################################################################################################################################################
+// ##########################################################################################################################################################################################
+func main() {
+	target := ep11.HsmInit("3.19")
 
-       aeskey, _ := hex.DecodeString(os.Args[1])
+	var err error
 
-       data,_ := hex.DecodeString(os.Args[2])
+	aeskey, _ := hex.DecodeString(os.Args[1])
 
-//       ecParameters, err := asn1.Marshal(ep11.OIDNamedCurveSecp256k1)
-//       ecParameters, err := asn1.Marshal(ep11.OIDNamedCurveED25519)
+	data, _ := hex.DecodeString(os.Args[2])
 
-       privateKeyECTemplate := ep11.Attributes{
-                    C.CKA_KEY_TYPE:  C.CKK_EC,
-//                   C.CKA_EC_PARAMS:ecParameters,
-                    C.CKA_SIGN:true,
-//                    C.CKA_DERIVE:true,   // not set for ED25519 !
-//                    C.CKA_CLASS: C.CKO_PRIVATE_KEY,
-                    C.CKA_EXTRACTABLE: false,
-        }
-        
+	//       ecParameters, err := asn1.Marshal(ep11.OIDNamedCurveSecp256k1)
+	//       ecParameters, err := asn1.Marshal(ep11.OIDNamedCurveED25519)
+
+	privateKeyECTemplate := ep11.Attributes{
+		C.CKA_KEY_TYPE: C.CKK_EC,
+		//                   C.CKA_EC_PARAMS:ecParameters,
+		C.CKA_SIGN: true,
+		//                    C.CKA_DERIVE:true,   // not set for ED25519 !
+		//                    C.CKA_CLASS: C.CKO_PRIVATE_KEY,
+		C.CKA_EXTRACTABLE: false,
+	}
+
 	var eckey ep11.KeyBlob
 	var csum []byte
-        iv := make([]byte, 16)
+	iv := make([]byte, 16)
 
-	eckey,csum,err = ep11.UnWrapKey(target, 
-			ep11.Mech(C.CKM_AES_CBC_PAD, iv),
-			aeskey ,
-			data,
-			privateKeyECTemplate,
-		)
+	eckey, csum, err = ep11.UnWrapKey(target,
+		ep11.Mech(C.CKM_AES_CBC_PAD, iv),
+		aeskey,
+		data,
+		privateKeyECTemplate,
+	)
 
 	if err != nil {
-                fmt.Println(err)
+		fmt.Println(err)
 	} else {
-	        fmt.Println("\nECKey Blob :", hex.EncodeToString(eckey))
-	        fmt.Println("\nChecksum :", hex.EncodeToString(csum))
+		fmt.Println("\nECKey Blob :", hex.EncodeToString(eckey))
+		fmt.Println("\nChecksum :", hex.EncodeToString(csum))
 	}
 }

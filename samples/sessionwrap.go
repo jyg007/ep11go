@@ -16,7 +16,6 @@
 
 package main
 
-
 /*
 #cgo LDFLAGS: -lep11
 #cgo CFLAGS: -I/usr/include/ep11 -I/usr/include/opencryptoki
@@ -30,45 +29,44 @@ package main
 */
 import "C"
 import (
-	"github.com/jyg007/ep11go/ep11"
-	"fmt"
-	"os"
 	"encoding/hex"
+	"fmt"
+	"github.com/jyg007/ep11go/ep11"
+	"os"
 )
-
 
 func main() {
 
-	blob, _  := hex.DecodeString(os.Args[1])
+	blob, _ := hex.DecodeString(os.Args[1])
 
 	target := ep11.HsmInit("3.19")
 
-   	// Create an ephemeral AES key
+	// Create an ephemeral AES key
 	aeskeyTemplate := ep11.Attributes{
-                C.CKA_VALUE_LEN: 256/8 ,
-                C.CKA_UNWRAP: true,
-                C.CKA_WRAP: true,
-                C.CKA_ENCRYPT: true,
-                C.CKA_DECRYPT: true,
-                C.CKA_EXTRACTABLE: true,
-         }
-	 aeskey, _,err := ep11.GenerateKey(target,
-                        ep11.Mech(C.CKM_AES_KEY_GEN, nil),
-                        aeskeyTemplate)
+		C.CKA_VALUE_LEN:   256 / 8,
+		C.CKA_UNWRAP:      true,
+		C.CKA_WRAP:        true,
+		C.CKA_ENCRYPT:     true,
+		C.CKA_DECRYPT:     true,
+		C.CKA_EXTRACTABLE: true,
+	}
+	aeskey, _, err := ep11.GenerateKey(target,
+		ep11.Mech(C.CKM_AES_KEY_GEN, nil),
+		aeskeyTemplate)
 
 	iv := []byte("0123456789abcdef")
-	
-        var blobWrapped ep11.KeyBlob
-        blobWrapped,err = ep11.WrapKey(target,
-                        ep11.Mech(C.CKM_AES_CBC_PAD, iv),
-                        aeskey,
-                        blob,
-                )
+
+	var blobWrapped ep11.KeyBlob
+	blobWrapped, err = ep11.WrapKey(target,
+		ep11.Mech(C.CKM_AES_CBC_PAD, iv),
+		aeskey,
+		blob,
+	)
 
 	if err != nil {
 		panic(fmt.Errorf("Wrap key error: %s", err))
 	}
-                
-       fmt.Printf("Blobwrapped: %x\n", blobWrapped)
-       fmt.Printf("Kek: %x",aeskey)
+
+	fmt.Printf("Blobwrapped: %x\n", blobWrapped)
+	fmt.Printf("Kek: %x", aeskey)
 }

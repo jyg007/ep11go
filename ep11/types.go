@@ -1,6 +1,5 @@
 package ep11
 
-
 /*
 #include <stdlib.h>
 #include <string.h>
@@ -34,17 +33,14 @@ type Attribute struct {
 
 // memBytes returns a byte slice that references an arbitrary memory area
 func memBytes(p unsafe.Pointer, len uintptr) []byte {
-        const maxIndex int32 = (1 << 31) - 1
-        return (*([maxIndex]byte))(p)[:len:len]
+	const maxIndex int32 = (1 << 31) - 1
+	return (*([maxIndex]byte))(p)[:len:len]
 }
-
-
 
 func uintToBytes(x uint64) []byte {
 	ul := C.CK_ULONG(x)
 	return C.GoBytes(unsafe.Pointer(&ul), C.int(unsafe.Sizeof(ul)))
 }
-
 
 // allocation tracks a single C allocation and its size, so Free can
 // zero the memory (it may have held key material, PINs, IVs, etc.)
@@ -94,7 +90,6 @@ func (a *arena) Free() {
 	}
 	*a = nil
 }
-
 
 // Error represents an PKCS#11 error.
 type Error uint64
@@ -168,7 +163,6 @@ func NewAttribute(typ uint, x interface{}) *Attribute {
 	return a
 }
 
-
 func cDate(t time.Time) []byte {
 	b := make([]byte, 8)
 	year, month, day := t.Date()
@@ -181,16 +175,14 @@ func cDate(t time.Time) []byte {
 	return b
 }
 
-
 func Mech(mechType uint, params []byte) []*Mechanism {
-    return []*Mechanism{
-        {
-            Mechanism: mechType,
-            Parameter: params,
-        },
-    }
+	return []*Mechanism{
+		{
+			Mechanism: mechType,
+			Parameter: params,
+		},
+	}
 }
-
 
 // Mechanism holds an mechanism type/value combination.
 type Mechanism struct {
@@ -234,8 +226,8 @@ func cMechanism(mechList []*Mechanism) (arena, *C.CK_MECHANISM) {
 		param = cGCMParams(p)
 	case *OAEPParams:
 		param, arena = cOAEPParams(p, arena)
-//	case *ECDH1DeriveParams:
-//		param, arena = cECDH1DeriveParams(p, arena)
+		//	case *ECDH1DeriveParams:
+		//		param, arena = cECDH1DeriveParams(p, arena)
 	}
 	if len(param) != 0 {
 		buf, len := arena.Allocate(param)
@@ -246,7 +238,6 @@ func cMechanism(mechList []*Mechanism) (arena, *C.CK_MECHANISM) {
 	return arena, cmech
 }
 
-
 type Attributes map[uint]interface{}
 
 func ConvertToAttributeSlice(attrs Attributes) []*Attribute {
@@ -256,4 +247,3 @@ func ConvertToAttributeSlice(attrs Attributes) []*Attribute {
 	}
 	return attrSlice
 }
-

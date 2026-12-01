@@ -16,62 +16,61 @@ import "bytes"
 import "strconv"
 
 var slip10DerivType = map[string]int{
-    "PRV2PRV" :5,
-    "PRV2PUB" :6,
-    "PUB2PUB" :7,  // unsupported
-    "MASTERK" :8,
-}   
+	"PRV2PRV": 5,
+	"PRV2PUB": 6,
+	"PUB2PUB": 7, // unsupported
+	"MASTERK": 8,
+}
 
-
-var ecParameters []byte 
-var target  ep11.Target_t
+var ecParameters []byte
+var target ep11.Target_t
 
 func slip10_deriveKey(deriveType string, childKeyIndex uint, hardened bool, baseKey []byte, chainCode []byte) ([]byte, []byte) {
 
 	if hardened {
 		childKeyIndex += C.CK_IBM_BIP0032_HARDENED
 	}
-/*
-        DeriveKeyTemplate := []*ep11.Attribute{
-                    ep11.NewAttribute(C.CKA_EC_PARAMS,ecParameters),
-                    ep11.NewAttribute(C.CKA_VERIFY,true),
-                    ep11.NewAttribute(C.CKA_DERIVE,true),
-                    ep11.NewAttribute(C.CKA_EXTRACTABLE,false),
-                    ep11.NewAttribute(C.CKA_IBM_USE_AS_DATA,true),
-                    ep11.NewAttribute(C.CKA_KEY_TYPE, C.CKK_ECDSA),
-                    ep11.NewAttribute(C.CKA_VALUE_LEN,32),
-        }
-*/
-
-        ecParameters, _ = asn1.Marshal(ep11.OIDNamedCurveSecp256k1)
 	/*
-        DeriveKeyTemplate := []*ep11.Attribute{
-                    ep11.NewAttribute(C.CKA_EC_PARAMS,ecParameters),
-                    ep11.NewAttribute(C.CKA_VERIFY,true),
-                    ep11.NewAttribute(C.CKA_DERIVE,true),
-                    ep11.NewAttribute(C.CKA_PRIVATE,true),
-                    ep11.NewAttribute(C.CKA_SENSITIVE,true),
-                    ep11.NewAttribute(C.CKA_IBM_USE_AS_DATA,true),
-                    ep11.NewAttribute(C.CKA_KEY_TYPE, C.CKK_ECDSA),
-                    ep11.NewAttribute(C.CKA_VALUE_LEN,0),
-        }*/
-        DeriveKeyTemplate := ep11.Attributes{
-                    C.CKA_EC_PARAMS:		ecParameters,
-                    C.CKA_VERIFY:		true,
-                    C.CKA_DERIVE:		true,
-                    C.CKA_PRIVATE:		true,
-                    C.CKA_SENSITIVE:		true,
-                    C.CKA_IBM_USE_AS_DATA:	true,
-                    C.CKA_KEY_TYPE: 		C.CKK_ECDSA,
-                    C.CKA_VALUE_LEN:		0,
-        }
+	   DeriveKeyTemplate := []*ep11.Attribute{
+	               ep11.NewAttribute(C.CKA_EC_PARAMS,ecParameters),
+	               ep11.NewAttribute(C.CKA_VERIFY,true),
+	               ep11.NewAttribute(C.CKA_DERIVE,true),
+	               ep11.NewAttribute(C.CKA_EXTRACTABLE,false),
+	               ep11.NewAttribute(C.CKA_IBM_USE_AS_DATA,true),
+	               ep11.NewAttribute(C.CKA_KEY_TYPE, C.CKK_ECDSA),
+	               ep11.NewAttribute(C.CKA_VALUE_LEN,32),
+	   }
+	*/
 
-	Params := ep11.BTCDeriveParams{Type:slip10DerivType[deriveType], ChildKeyIndex: childKeyIndex, ChainCode: chainCode, Version : C.XCP_BTC_VERSION,} 
+	ecParameters, _ = asn1.Marshal(ep11.OIDNamedCurveSecp256k1)
+	/*
+	   DeriveKeyTemplate := []*ep11.Attribute{
+	               ep11.NewAttribute(C.CKA_EC_PARAMS,ecParameters),
+	               ep11.NewAttribute(C.CKA_VERIFY,true),
+	               ep11.NewAttribute(C.CKA_DERIVE,true),
+	               ep11.NewAttribute(C.CKA_PRIVATE,true),
+	               ep11.NewAttribute(C.CKA_SENSITIVE,true),
+	               ep11.NewAttribute(C.CKA_IBM_USE_AS_DATA,true),
+	               ep11.NewAttribute(C.CKA_KEY_TYPE, C.CKK_ECDSA),
+	               ep11.NewAttribute(C.CKA_VALUE_LEN,0),
+	   }*/
+	DeriveKeyTemplate := ep11.Attributes{
+		C.CKA_EC_PARAMS:       ecParameters,
+		C.CKA_VERIFY:          true,
+		C.CKA_DERIVE:          true,
+		C.CKA_PRIVATE:         true,
+		C.CKA_SENSITIVE:       true,
+		C.CKA_IBM_USE_AS_DATA: true,
+		C.CKA_KEY_TYPE:        C.CKK_ECDSA,
+		C.CKA_VALUE_LEN:       0,
+	}
 
-	NewKeyBytes, CheckSum, err :=  ep11.DeriveKey( target , 
-                        ep11.Mech(C.CKM_IBM_BTC_DERIVE,ep11.NewBTCDerviceParams(Params)), 
-                        baseKey,
-                        DeriveKeyTemplate  )  
+	Params := ep11.BTCDeriveParams{Type: slip10DerivType[deriveType], ChildKeyIndex: childKeyIndex, ChainCode: chainCode, Version: C.XCP_BTC_VERSION}
+
+	NewKeyBytes, CheckSum, err := ep11.DeriveKey(target,
+		ep11.Mech(C.CKM_IBM_BTC_DERIVE, ep11.NewBTCDerviceParams(Params)),
+		baseKey,
+		DeriveKeyTemplate)
 
 	if err != nil {
 		panic(fmt.Errorf("Derived Child Key request error: %s", err))
@@ -80,58 +79,57 @@ func slip10_deriveKey(deriveType string, childKeyIndex uint, hardened bool, base
 	return NewKeyBytes, CheckSum
 }
 
-
 func main() {
 
-    target = ep11.HsmInit("3.19") 
-	
-    ecParameters, _ = asn1.Marshal(ep11.OIDNamedCurveSecp256k1)
+	target = ep11.HsmInit("3.19")
 
-    seed := make([]byte, hex.DecodedLen(len(os.Getenv("MASTERSEED"))))
-    hex.Decode(seed, []byte(os.Getenv("MASTERSEED")))
+	ecParameters, _ = asn1.Marshal(ep11.OIDNamedCurveSecp256k1)
 
-    var Chaincode []byte
-    var prevSk []byte
-    var prevChaincode []byte
+	seed := make([]byte, hex.DecodedLen(len(os.Getenv("MASTERSEED"))))
+	hex.Decode(seed, []byte(os.Getenv("MASTERSEED")))
 
-    path := bytes.Split([]byte(os.Args[1]),[]byte("/"))
- 
-    Sk , Chaincode := slip10_deriveKey("MASTERK", 0, false, seed,nil)
-    CheckSumHex := make([]byte, hex.EncodedLen(len(Chaincode)))
- 
-  	var index uint64
-  	var hardened bool
-    for i:=1; i<len(path); i++ {
-    	if path[i][len(path[i])-1] == []byte("h")[0] {
-    		hardened = true
-    		index , _= strconv.ParseUint(string(path[i][:len(path[i])-1]),10,64)
-    	} else {
-    		hardened = false
-      		index ,_ = strconv.ParseUint(string(path[i]),10,64)
-    	}
+	var Chaincode []byte
+	var prevSk []byte
+	var prevChaincode []byte
 
-   		prevSk = Sk
-    	prevChaincode = Chaincode
+	path := bytes.Split([]byte(os.Args[1]), []byte("/"))
 
-	    Sk , Chaincode = slip10_deriveKey("PRV2PRV", uint(index), hardened, Sk, Chaincode)   	
-    }
+	Sk, Chaincode := slip10_deriveKey("MASTERK", 0, false, seed, nil)
+	CheckSumHex := make([]byte, hex.EncodedLen(len(Chaincode)))
 
-    var pk []byte
-    if len(path)>1 {
- 		   pk , _ = slip10_deriveKey("PRV2PUB", uint(index), hardened, prevSk, prevChaincode)   	
-    }
- 
-    sKeyHex := make([]byte, hex.EncodedLen(len(Sk)))
-    hex.Encode(sKeyHex, Sk)
-    fmt.Println("Derived Private Key: " +string(sKeyHex)+"\n")
+	var index uint64
+	var hardened bool
+	for i := 1; i < len(path); i++ {
+		if path[i][len(path[i])-1] == []byte("h")[0] {
+			hardened = true
+			index, _ = strconv.ParseUint(string(path[i][:len(path[i])-1]), 10, 64)
+		} else {
+			hardened = false
+			index, _ = strconv.ParseUint(string(path[i]), 10, 64)
+		}
 
-    if len(path)>1 {
-	    pKeyHex := make([]byte, hex.EncodedLen(len(pk)))
-	    hex.Encode(pKeyHex, pk)
-	    fmt.Println("Derived Public Key: " +string(pKeyHex)+"\n")
+		prevSk = Sk
+		prevChaincode = Chaincode
+
+		Sk, Chaincode = slip10_deriveKey("PRV2PRV", uint(index), hardened, Sk, Chaincode)
+	}
+
+	var pk []byte
+	if len(path) > 1 {
+		pk, _ = slip10_deriveKey("PRV2PUB", uint(index), hardened, prevSk, prevChaincode)
+	}
+
+	sKeyHex := make([]byte, hex.EncodedLen(len(Sk)))
+	hex.Encode(sKeyHex, Sk)
+	fmt.Println("Derived Private Key: " + string(sKeyHex) + "\n")
+
+	if len(path) > 1 {
+		pKeyHex := make([]byte, hex.EncodedLen(len(pk)))
+		hex.Encode(pKeyHex, pk)
+		fmt.Println("Derived Public Key: " + string(pKeyHex) + "\n")
 	}
 
 	CheckSumHex = make([]byte, hex.EncodedLen(len(Chaincode)))
-    hex.Encode(CheckSumHex, Chaincode)
-   	fmt.Println("chain Code: " +string(CheckSumHex)+"\n")
-  }
+	hex.Encode(CheckSumHex, Chaincode)
+	fmt.Println("chain Code: " + string(CheckSumHex) + "\n")
+}

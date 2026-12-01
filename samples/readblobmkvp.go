@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	EP11_BLOB_WKID_OFFSET =  32
-	XCP_WKID_BYTES        = 128 / 8  
+	EP11_BLOB_WKID_OFFSET = 32
+	XCP_WKID_BYTES        = 128 / 8
 )
 
 func main() {

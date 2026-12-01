@@ -18,9 +18,10 @@ static inline void putOAEPParams(CK_RSA_PKCS_OAEP_PARAMS_PTR params, CK_VOID_PTR
 */
 import "C"
 import "unsafe"
-import "encoding/binary" 
-//import "encoding/hex" 
-//import "encoding/asn1" 
+import "encoding/binary"
+
+//import "encoding/hex"
+//import "encoding/asn1"
 import "fmt"
 
 // GCMParams represents the parameters for the AES-GCM mechanism.
@@ -43,13 +44,12 @@ type GCMParams struct {
 //
 // Encrypt/Decrypt. As an example:
 //
-//    gcmParams := pkcs11.NewGCMParams(make([]byte, 12), nil, 128)
-//    p.ctx.EncryptInit(session, []*pkcs11.Mechanism{pkcs11.NewMechanism(pkcs11.CKM_AES_GCM, gcmParams)},
-//			aesObjHandle)
-//    ct, _ := p.ctx.Encrypt(session, pt)
-//    iv := gcmParams.IV()
-//    gcmParams.Free()
-//
+//	   gcmParams := pkcs11.NewGCMParams(make([]byte, 12), nil, 128)
+//	   p.ctx.EncryptInit(session, []*pkcs11.Mechanism{pkcs11.NewMechanism(pkcs11.CKM_AES_GCM, gcmParams)},
+//				aesObjHandle)
+//	   ct, _ := p.ctx.Encrypt(session, pt)
+//	   iv := gcmParams.IV()
+//	   gcmParams.Free()
 func NewGCMParams(iv, aad []byte, tagSize int) *GCMParams {
 	return &GCMParams{
 		iv:      iv,
@@ -117,8 +117,6 @@ func NewPSSParams(hashAlg, mgf, saltLength uint) []byte {
 	return memBytes(unsafe.Pointer(&p), unsafe.Sizeof(p))
 }
 
-
-
 // OAEPParams can be passed to NewMechanism to implement CKM_RSA_PKCS_OAEP.
 type OAEPParams struct {
 	HashAlg    uint
@@ -129,25 +127,25 @@ type OAEPParams struct {
 
 // NewOAEPParams creates a CK_RSA_PKCS_OAEP_PARAMS structure suitable for use with the CKM_RSA_PKCS_OAEP mechanism.
 func NewOAEPParams(hashAlg uint, mgf uint, sourceType uint, sourceData []byte) []byte {
-        var params C.CK_RSA_PKCS_OAEP_PARAMS
-	if len(sourceData) == 0  {
-	        params  = C.CK_RSA_PKCS_OAEP_PARAMS{
-			hashAlg:    C.CK_MECHANISM_TYPE(hashAlg),
-			mgf:        C.CK_RSA_PKCS_MGF_TYPE(mgf),
-			source:     C.CK_RSA_PKCS_OAEP_SOURCE_TYPE(sourceType),
-			pSourceData:   C.CK_VOID_PTR(nil),
-			ulSourceDataLen:  C.CK_ULONG(0),
-		} 
+	var params C.CK_RSA_PKCS_OAEP_PARAMS
+	if len(sourceData) == 0 {
+		params = C.CK_RSA_PKCS_OAEP_PARAMS{
+			hashAlg:         C.CK_MECHANISM_TYPE(hashAlg),
+			mgf:             C.CK_RSA_PKCS_MGF_TYPE(mgf),
+			source:          C.CK_RSA_PKCS_OAEP_SOURCE_TYPE(sourceType),
+			pSourceData:     C.CK_VOID_PTR(nil),
+			ulSourceDataLen: C.CK_ULONG(0),
+		}
 	} else {
-        	params  = C.CK_RSA_PKCS_OAEP_PARAMS{
-			hashAlg:    C.CK_MECHANISM_TYPE(hashAlg),
-			mgf:        C.CK_RSA_PKCS_MGF_TYPE(mgf),
-			source:     C.CK_RSA_PKCS_OAEP_SOURCE_TYPE(sourceType),
-			pSourceData:   C.CK_VOID_PTR(unsafe.Pointer(&sourceData[0])),
-			ulSourceDataLen:  C.CK_ULONG(len(sourceData)),
+		params = C.CK_RSA_PKCS_OAEP_PARAMS{
+			hashAlg:         C.CK_MECHANISM_TYPE(hashAlg),
+			mgf:             C.CK_RSA_PKCS_MGF_TYPE(mgf),
+			source:          C.CK_RSA_PKCS_OAEP_SOURCE_TYPE(sourceType),
+			pSourceData:     C.CK_VOID_PTR(unsafe.Pointer(&sourceData[0])),
+			ulSourceDataLen: C.CK_ULONG(len(sourceData)),
 		}
 	}
-       return memBytes(unsafe.Pointer(&params), unsafe.Sizeof(params))
+	return memBytes(unsafe.Pointer(&params), unsafe.Sizeof(params))
 }
 
 func cOAEPParams(p *OAEPParams, arena arena) ([]byte, arena) {
@@ -164,11 +162,10 @@ func cOAEPParams(p *OAEPParams, arena arena) ([]byte, arena) {
 	return memBytes(unsafe.Pointer(&params), unsafe.Sizeof(params)), arena
 }
 
-
 // ECDH1DeriveParams can be passed to NewMechanism to implement CK_ECDH1_DERIVE_PARAMS.
 type ECDH1DeriveParams struct {
-	KDF           uint
-	SharedData    []byte
+	KDF        uint
+	SharedData []byte
 	PublicData []byte
 }
 
@@ -186,147 +183,140 @@ func NewECDH1DeriveParams(p ECDH1DeriveParams) []byte {
 	}
 	return memBytes(unsafe.Pointer(&params), unsafe.Sizeof(params))
 }
-func NewECSGParams( t C.int) []byte {
-    p := make([]byte, 4)
-    binary.BigEndian.PutUint32(p, uint32(t))	
-    return p
+func NewECSGParams(t C.int) []byte {
+	p := make([]byte, 4)
+	binary.BigEndian.PutUint32(p, uint32(t))
+	return p
 }
-
 
 type BTCDeriveParams struct {
-        Type                 int    
-        ChildKeyIndex        uint     
-        ChainCode            []byte   
-        Version              int      
+	Type          int
+	ChildKeyIndex uint
+	ChainCode     []byte
+	Version       int
 }
 
-func NewBTCDerviceParams( p BTCDeriveParams)  []byte {
+func NewBTCDerviceParams(p BTCDeriveParams) []byte {
 	var params C.CK_IBM_BTC_DERIVE_PARAMS
-	if len(p.ChainCode) == 0  {
-	params = C.CK_IBM_BTC_DERIVE_PARAMS{
-		    _type:          C.CK_ULONG(p.Type),          // ✅ Convert to C.CK_ULONG
-    		    childKeyIndex: C.CK_ULONG(p.ChildKeyIndex), // ✅ Convert to C.CK_ULONG
-    		    pChainCode:    (C.CK_BYTE_PTR)(nil), // ✅ Allocate memory for ChainCode
-    		    ulChainCodeLen: C.CK_ULONG(0),             // ✅ Convert to C.CK_ULONG
-    	 	    version:       C.CK_ULONG(p.Version),       // ✅ Convert to C.CK_ULONG
-}
+	if len(p.ChainCode) == 0 {
+		params = C.CK_IBM_BTC_DERIVE_PARAMS{
+			_type:          C.CK_ULONG(p.Type),          // ✅ Convert to C.CK_ULONG
+			childKeyIndex:  C.CK_ULONG(p.ChildKeyIndex), // ✅ Convert to C.CK_ULONG
+			pChainCode:     (C.CK_BYTE_PTR)(nil),        // ✅ Allocate memory for ChainCode
+			ulChainCodeLen: C.CK_ULONG(0),               // ✅ Convert to C.CK_ULONG
+			version:        C.CK_ULONG(p.Version),       // ✅ Convert to C.CK_ULONG
+		}
 	} else {
-	// Allocate slices of length 4 for integer fields
-	params = C.CK_IBM_BTC_DERIVE_PARAMS{
-		    _type:          C.CK_ULONG(p.Type),          // ✅ Convert to C.CK_ULONG
-    		    childKeyIndex: C.CK_ULONG(p.ChildKeyIndex), // ✅ Convert to C.CK_ULONG
-//    		    pChainCode:    (*C.CK_BYTE)(C.calloc(C.size_t(len(p.ChainCode)),1)), // ✅ Allocate memory for ChainCode
-    		    pChainCode:    C.CK_BYTE_PTR(unsafe.Pointer(&p.ChainCode[0])),
-    		    ulChainCodeLen: C.CK_ULONG(len(p.ChainCode)),             // ✅ Convert to C.CK_ULONG
-    	 	    version:       C.CK_ULONG(p.Version),       // ✅ Convert to C.CK_ULONG
-}
-}
+		// Allocate slices of length 4 for integer fields
+		params = C.CK_IBM_BTC_DERIVE_PARAMS{
+			_type:         C.CK_ULONG(p.Type),          // ✅ Convert to C.CK_ULONG
+			childKeyIndex: C.CK_ULONG(p.ChildKeyIndex), // ✅ Convert to C.CK_ULONG
+			//    		    pChainCode:    (*C.CK_BYTE)(C.calloc(C.size_t(len(p.ChainCode)),1)), // ✅ Allocate memory for ChainCode
+			pChainCode:     C.CK_BYTE_PTR(unsafe.Pointer(&p.ChainCode[0])),
+			ulChainCodeLen: C.CK_ULONG(len(p.ChainCode)), // ✅ Convert to C.CK_ULONG
+			version:        C.CK_ULONG(p.Version),        // ✅ Convert to C.CK_ULONG
+		}
+	}
 
-// Convert struct to bytes
-return memBytes(unsafe.Pointer(&params), unsafe.Sizeof(params))
-}
-
-
-type  ECAGGParams struct {
-	Version 	uint
-	Mode 		uint
-	PerElementSize 	uint
-	Elements	[]byte
+	// Convert struct to bytes
+	return memBytes(unsafe.Pointer(&params), unsafe.Sizeof(params))
 }
 
-
-func NewECAGGParams( p ECAGGParams) []byte {
-   params := C.XCP_EC_AGGREGATE_PARAMS{
-	    version: 		C.CK_ULONG(p.Version),
-	    mode: 		C.CK_ULONG(p.Mode),
-	    perElementSize: 	C.CK_ULONG(p.PerElementSize),
-	    pElements:  	getBytePtr(p.Elements),
-            ulElementsLen: 	C.CK_ULONG(len(p.Elements)),
-     }
-    return memBytes(unsafe.Pointer(&params), unsafe.Sizeof(params))
+type ECAGGParams struct {
+	Version        uint
+	Mode           uint
+	PerElementSize uint
+	Elements       []byte
 }
 
-
-type  KyberParams struct {
-	Version 	uint
-	Mode 		C.CK_IBM_KEM_MODE
-	Kdf		uint
-	Prepend		bool
-	Cipher		[]byte
-	SharedData	[]byte
-	Blob		[]byte
+func NewECAGGParams(p ECAGGParams) []byte {
+	params := C.XCP_EC_AGGREGATE_PARAMS{
+		version:        C.CK_ULONG(p.Version),
+		mode:           C.CK_ULONG(p.Mode),
+		perElementSize: C.CK_ULONG(p.PerElementSize),
+		pElements:      getBytePtr(p.Elements),
+		ulElementsLen:  C.CK_ULONG(len(p.Elements)),
+	}
+	return memBytes(unsafe.Pointer(&params), unsafe.Sizeof(params))
 }
 
+type KyberParams struct {
+	Version    uint
+	Mode       C.CK_IBM_KEM_MODE
+	Kdf        uint
+	Prepend    bool
+	Cipher     []byte
+	SharedData []byte
+	Blob       []byte
+}
 
 func getBytePtr(b []byte) C.CK_BYTE_PTR {
-    if len(b) == 0 {
-        return nil // Avoid passing a pointer to an empty slice
-    }
-    return (*C.CK_BYTE)(unsafe.Pointer(&b[0]))
+	if len(b) == 0 {
+		return nil // Avoid passing a pointer to an empty slice
+	}
+	return (*C.CK_BYTE)(unsafe.Pointer(&b[0]))
 }
 
-
 func boolToCKBBool(b bool) C.CK_BBOOL {
-    if b {
-        return C.CK_BBOOL(1) // True → 1
-    }
-    return C.CK_BBOOL(0) // False → 0
+	if b {
+		return C.CK_BBOOL(1) // True → 1
+	}
+	return C.CK_BBOOL(0) // False → 0
 }
 
 func NewKyberParams(p KyberParams) []byte {
 	params := C.XCP_KYBER_KEM_PARAMS_t{
-        version:         C.CK_ULONG(p.Version),
-        mode:            C.CK_IBM_KEM_MODE(p.Mode),
-        kdf:             C.CK_ULONG(p.Kdf),
-        prepend:        C.CK_BBOOL(boolToCKBBool(p.Prepend)),
-        pCipher:         getBytePtr(p.Cipher),
-        ulCipherLen:     C.CK_ULONG(len(p.Cipher)),
-        pSharedData:     getBytePtr(p.SharedData),
-        ulSharedDataLen: C.CK_ULONG(len(p.SharedData)),
-        pBlob:           getBytePtr(p.Blob),
-        ulBlobLen:       C.CK_ULONG(len(p.Blob)),
-    }
-    return memBytes(unsafe.Pointer(&params), unsafe.Sizeof(params))
+		version:         C.CK_ULONG(p.Version),
+		mode:            C.CK_IBM_KEM_MODE(p.Mode),
+		kdf:             C.CK_ULONG(p.Kdf),
+		prepend:         C.CK_BBOOL(boolToCKBBool(p.Prepend)),
+		pCipher:         getBytePtr(p.Cipher),
+		ulCipherLen:     C.CK_ULONG(len(p.Cipher)),
+		pSharedData:     getBytePtr(p.SharedData),
+		ulSharedDataLen: C.CK_ULONG(len(p.SharedData)),
+		pBlob:           getBytePtr(p.Blob),
+		ulBlobLen:       C.CK_ULONG(len(p.Blob)),
+	}
+	return memBytes(unsafe.Pointer(&params), unsafe.Sizeof(params))
 }
-
-
 
 type ETHDeriveParams struct {
-	Version 	uint
-	SigVersion 	uint
-	Type 		uint
-        ChildKeyIndex   uint     
-	KeyInfo		[]byte
+	Version       uint
+	SigVersion    uint
+	Type          uint
+	ChildKeyIndex uint
+	KeyInfo       []byte
 }
 
-func NewETHDeriveParams( p ETHDeriveParams) []byte {
-   var params C.CK_IBM_ETH_DERIVE_PARAMS
-	if len(p.KeyInfo) == 0  {
-   params = C.CK_IBM_ETH_DERIVE_PARAMS{
-	    version: 		C.CK_ULONG(p.Version),
-	    sigVersion: 	C.CK_ULONG(p.SigVersion),
-	    _type:          	C.CK_ULONG(p.Type),          // ✅ Convert to C.CK_ULONG
- 	    childKeyIndex: 	C.CK_ULONG(p.ChildKeyIndex), // ✅ Convert to C.CK_ULONG
-	    pKeyInfo:  		C.CK_BYTE_PTR(nil),
-            ulKeyInfoLen: 	C.CK_ULONG(0),
-     }
+func NewETHDeriveParams(p ETHDeriveParams) []byte {
+	var params C.CK_IBM_ETH_DERIVE_PARAMS
+	if len(p.KeyInfo) == 0 {
+		params = C.CK_IBM_ETH_DERIVE_PARAMS{
+			version:       C.CK_ULONG(p.Version),
+			sigVersion:    C.CK_ULONG(p.SigVersion),
+			_type:         C.CK_ULONG(p.Type),          // ✅ Convert to C.CK_ULONG
+			childKeyIndex: C.CK_ULONG(p.ChildKeyIndex), // ✅ Convert to C.CK_ULONG
+			pKeyInfo:      C.CK_BYTE_PTR(nil),
+			ulKeyInfoLen:  C.CK_ULONG(0),
+		}
 	} else {
-  		 params = C.CK_IBM_ETH_DERIVE_PARAMS{
-		    version: 		C.CK_ULONG(p.Version),
-		    sigVersion: 	C.CK_ULONG(p.SigVersion),
-		    _type:          	C.CK_ULONG(p.Type),          // ✅ Convert to C.CK_ULONG
-	 	    childKeyIndex: 	C.CK_ULONG(p.ChildKeyIndex), // ✅ Convert to C.CK_ULONG
-		    pKeyInfo:  		C.CK_BYTE_PTR(unsafe.Pointer(&p.KeyInfo[0])),
-	            ulKeyInfoLen: 	C.CK_ULONG(len(p.KeyInfo)),
-     }
-     }
-    if (params.ulKeyInfoLen > C.XCP_EIP2333_KEYINFO_BYTES) {
-	    fmt.Printf("KeyInfo too long")
-	    return nil
-    }
+		params = C.CK_IBM_ETH_DERIVE_PARAMS{
+			version:       C.CK_ULONG(p.Version),
+			sigVersion:    C.CK_ULONG(p.SigVersion),
+			_type:         C.CK_ULONG(p.Type),          // ✅ Convert to C.CK_ULONG
+			childKeyIndex: C.CK_ULONG(p.ChildKeyIndex), // ✅ Convert to C.CK_ULONG
+			pKeyInfo:      C.CK_BYTE_PTR(unsafe.Pointer(&p.KeyInfo[0])),
+			ulKeyInfoLen:  C.CK_ULONG(len(p.KeyInfo)),
+		}
+	}
+	if params.ulKeyInfoLen > C.XCP_EIP2333_KEYINFO_BYTES {
+		fmt.Printf("KeyInfo too long")
+		return nil
+	}
 
-    return memBytes(unsafe.Pointer(&params), unsafe.Sizeof(params))
+	return memBytes(unsafe.Pointer(&params), unsafe.Sizeof(params))
 }
+
 /*
 typedef struct CK_IBM_ETH_DERIVE_PARAMS {
         CK_ULONG version;

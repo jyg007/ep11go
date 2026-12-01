@@ -177,4 +177,3 @@ func main() {
 		fmt.Printf("WARNING: %d trailing bytes\n", len(c.data)-c.off())
 	}
 }
-

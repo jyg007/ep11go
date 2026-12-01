@@ -84,4 +84,3 @@ func main() {
 
 	fmt.Printf("PEM output:\n%s\n", pemBytes)
 }
-

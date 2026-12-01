@@ -16,7 +16,6 @@
 
 package main
 
-
 /*
 #cgo LDFLAGS: -lep11
 #cgo CFLAGS: -I/usr/include/ep11 -I/usr/include/opencryptoki
@@ -30,96 +29,92 @@ package main
 */
 import "C"
 import (
-	"github.com/jyg007/ep11go/ep11"
-	"fmt"
 	"encoding/asn1"
+	"fmt"
+	"github.com/jyg007/ep11go/ep11"
 )
-
 
 func main() {
 
 	var err error /*
-	pk, _  := hex.DecodeString(os.Args[1])
-	mac, _  := hex.DecodeString(os.Args[2])
-	key, _  := hex.DecodeString(os.Args[3])*/
-
+		pk, _  := hex.DecodeString(os.Args[1])
+		mac, _  := hex.DecodeString(os.Args[2])
+		key, _  := hex.DecodeString(os.Args[3])*/
 
 	target := ep11.HsmInit("3.19")
 
-      keyTemplate := ep11.Attributes{
-                C.CKA_CLASS:C.CKO_SECRET_KEY,
-                C.CKA_KEY_TYPE:C.CKK_GENERIC_SECRET,
-                C.CKA_VALUE_LEN: 32,
-                C.CKA_IBM_ATTRBOUND: true,
-         }
-        
+	keyTemplate := ep11.Attributes{
+		C.CKA_CLASS:         C.CKO_SECRET_KEY,
+		C.CKA_KEY_TYPE:      C.CKK_GENERIC_SECRET,
+		C.CKA_VALUE_LEN:     32,
+		C.CKA_IBM_ATTRBOUND: true,
+	}
 
-        mac,csum, err := ep11.GenerateKey(target, 
-                        ep11.Mech(C.CKM_GENERIC_SECRET_KEY_GEN, nil),
-                        keyTemplate,
-                )
-	_=csum
-        if err != nil {
-                        fmt.Println(err)
-        } 
+	mac, csum, err := ep11.GenerateKey(target,
+		ep11.Mech(C.CKM_GENERIC_SECRET_KEY_GEN, nil),
+		keyTemplate,
+	)
+	_ = csum
+	if err != nil {
+		fmt.Println(err)
+	}
 
-     ecParameters, err := asn1.Marshal(ep11.OIDNamedCurveSecp256k1)
+	ecParameters, err := asn1.Marshal(ep11.OIDNamedCurveSecp256k1)
 
-        if err != nil {
-               panic(fmt.Errorf("Unable to encode parameter OID: %s", err))
-        }
+	if err != nil {
+		panic(fmt.Errorf("Unable to encode parameter OID: %s", err))
+	}
 
-        publicKeyECTemplate := ep11.Attributes{
-                    C.CKA_EC_PARAMS:ecParameters,
-                    C.CKA_VERIFY:true, 
-        //            C.CKA_WRAP: true,
-                    C.CKA_ENCRYPT: true,
-                    C.CKA_CLASS: C.CKO_PUBLIC_KEY,
-                    C.CKA_IBM_ATTRBOUND: true,
-        }
-        privateKeyECTemplate := ep11.Attributes{
-                    C.CKA_EC_PARAMS:ecParameters,
-		    C.CKA_SENSITIVE: true,
-   //                 C.CKA_DECRYPT: true,
-     //               C.CKA_UNWRAP: true,
-                    C.CKA_CLASS: C.CKO_PRIVATE_KEY,
-   //                 C.CKA_EXTRACTABLE: false, //required for wrap
-                    C.CKA_IBM_ATTRBOUND: true,
-        }
+	publicKeyECTemplate := ep11.Attributes{
+		C.CKA_EC_PARAMS: ecParameters,
+		C.CKA_VERIFY:    true,
+		//            C.CKA_WRAP: true,
+		C.CKA_ENCRYPT:       true,
+		C.CKA_CLASS:         C.CKO_PUBLIC_KEY,
+		C.CKA_IBM_ATTRBOUND: true,
+	}
+	privateKeyECTemplate := ep11.Attributes{
+		C.CKA_EC_PARAMS: ecParameters,
+		C.CKA_SENSITIVE: true,
+		//                 C.CKA_DECRYPT: true,
+		//               C.CKA_UNWRAP: true,
+		C.CKA_CLASS: C.CKO_PRIVATE_KEY,
+		//                 C.CKA_EXTRACTABLE: false, //required for wrap
+		C.CKA_IBM_ATTRBOUND: true,
+	}
 
-        pk, sk , err  := ep11.GenerateKeyPair(target, ep11.Mech(C.CKM_EC_KEY_PAIR_GEN, nil), publicKeyECTemplate,privateKeyECTemplate)
+	pk, sk, err := ep11.GenerateKeyPair(target, ep11.Mech(C.CKM_EC_KEY_PAIR_GEN, nil), publicKeyECTemplate, privateKeyECTemplate)
 
-        if err != nil   {
-                        fmt.Println(err)
-			return
-        } 
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 
-    keyTemplate2 := ep11.Attributes{
-              C.CKA_VALUE_LEN: 32 ,
-                C.CKA_DECRYPT: true,
-                C.CKA_ENCRYPT: true,
-                C.CKA_EXTRACTABLE: true,
-               C.CKA_IBM_ATTRBOUND: true,
-      }
+	keyTemplate2 := ep11.Attributes{
+		C.CKA_VALUE_LEN:     32,
+		C.CKA_DECRYPT:       true,
+		C.CKA_ENCRYPT:       true,
+		C.CKA_EXTRACTABLE:   true,
+		C.CKA_IBM_ATTRBOUND: true,
+	}
 
-
-        aeskey, csum2 ,_ := ep11.GenerateKey(target,
-                        ep11.Mech(C.CKM_AES_KEY_GEN, nil),
-                        keyTemplate2)
-_=pk
-        var blobWrapped ep11.KeyBlob
-        blobWrapped, err = ep11.WrapKey2(target,
-                        ep11.Mech(C.CKM_IBM_ATTRIBUTEBOUND_WRAP,nil),
-                        sk,
-                        aeskey,
-			mac,
-                )
+	aeskey, csum2, _ := ep11.GenerateKey(target,
+		ep11.Mech(C.CKM_AES_KEY_GEN, nil),
+		keyTemplate2)
+	_ = pk
+	var blobWrapped ep11.KeyBlob
+	blobWrapped, err = ep11.WrapKey2(target,
+		ep11.Mech(C.CKM_IBM_ATTRIBUTEBOUND_WRAP, nil),
+		sk,
+		aeskey,
+		mac,
+	)
 
 	if err != nil {
 		panic(fmt.Errorf("Wrap key error: %s", err))
 	}
-                
-        fmt.Printf("%x\n", blobWrapped)
-	_=sk
-	_=csum2
+
+	fmt.Printf("%x\n", blobWrapped)
+	_ = sk
+	_ = csum2
 }

@@ -16,7 +16,6 @@
 
 package main
 
-
 /*
 #cgo LDFLAGS: -lep11
 #cgo CFLAGS: -I/usr/include/ep11 -I/usr/include/opencryptoki
@@ -30,73 +29,69 @@ package main
 */
 import "C"
 import (
-	"github.com/jyg007/ep11go/ep11"
-	"fmt"
-	"os"
 	"encoding/hex"
+	"fmt"
+	"github.com/jyg007/ep11go/ep11"
 	"log"
+	"os"
 )
-
 
 func main() {
 
 	var err error
-	blob, _  := hex.DecodeString(os.Args[1])
+	blob, _ := hex.DecodeString(os.Args[1])
 
 	hsmTarget := os.Getenv("EP11_IBM_TARGET_HSM")
-    if hsmTarget == "" {
-         log.Fatalf("EP11_IBM_TARGET_HSM not set")
-    }
-    target := ep11.HsmInit(hsmTarget)
+	if hsmTarget == "" {
+		log.Fatalf("EP11_IBM_TARGET_HSM not set")
+	}
+	target := ep11.HsmInit(hsmTarget)
 
+	// Create an ephemeral AES key
+	aeskeyTemplate := ep11.Attributes{
+		C.CKA_VALUE_LEN:   256 / 8,
+		C.CKA_UNWRAP:      true,
+		C.CKA_WRAP:        true,
+		C.CKA_ENCRYPT:     true,
+		C.CKA_DECRYPT:     true,
+		C.CKA_EXTRACTABLE: true,
+	}
+	aeskey, _, err := ep11.GenerateKey(target,
+		ep11.Mech(C.CKM_AES_KEY_GEN, nil),
+		aeskeyTemplate)
 
-        // Create an ephemeral AES key
-        aeskeyTemplate := ep11.Attributes{
-                C.CKA_VALUE_LEN: 256/8 ,
-                C.CKA_UNWRAP: true,
-                C.CKA_WRAP: true,
-                C.CKA_ENCRYPT: true,
-                C.CKA_DECRYPT: true,
-                C.CKA_EXTRACTABLE: true,
-         }
-         aeskey, _,err := ep11.GenerateKey(target,
-                        ep11.Mech(C.CKM_AES_KEY_GEN, nil),
-                        aeskeyTemplate)
+	iv, _ := ep11.GenerateRandom(target, 16)
 
-
-
-        iv, _ :=ep11.GenerateRandom(target,16 )
-
-        var blobWrapped ep11.KeyBlob
-        blobWrapped,err = ep11.WrapKey(target,
-                        ep11.Mech(C.CKM_AES_CBC_PAD, iv),
-                        aeskey,
-                        blob,
-                )
+	var blobWrapped ep11.KeyBlob
+	blobWrapped, err = ep11.WrapKey(target,
+		ep11.Mech(C.CKM_AES_CBC_PAD, iv),
+		aeskey,
+		blob,
+	)
 
 	if err != nil {
 		panic(fmt.Errorf("Wrap key error: %s", err))
 	}
-                
-       privateKeyECTemplate := ep11.Attributes{
-                    C.CKA_KEY_TYPE:  C.CKK_RSA,
-                    //C.CKA_KEY_TYPE:  C.CKK_EC,
-		      	
-//                    C.CKA_EC_PARAMS:ecParameters,
-                    C.CKA_CLASS: C.CKO_PRIVATE_KEY,
-        }
-        
+
+	privateKeyECTemplate := ep11.Attributes{
+		C.CKA_KEY_TYPE: C.CKK_RSA,
+		//C.CKA_KEY_TYPE:  C.CKK_EC,
+
+		//                    C.CKA_EC_PARAMS:ecParameters,
+		C.CKA_CLASS: C.CKO_PRIVATE_KEY,
+	}
+
 	var csum []byte
-	_,csum,err = ep11.UnWrapKey(target, 
-			ep11.Mech(C.CKM_AES_CBC_PAD, iv),
-			aeskey ,
-			blobWrapped,
-			privateKeyECTemplate,
-		)
+	_, csum, err = ep11.UnWrapKey(target,
+		ep11.Mech(C.CKM_AES_CBC_PAD, iv),
+		aeskey,
+		blobWrapped,
+		privateKeyECTemplate,
+	)
 
 	if err != nil {
-                fmt.Println(err)
+		fmt.Println(err)
 	} else {
-	        fmt.Println("\nPubKey Blob :", hex.EncodeToString(csum))
+		fmt.Println("\nPubKey Blob :", hex.EncodeToString(csum))
 	}
 }

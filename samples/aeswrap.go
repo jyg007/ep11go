@@ -16,7 +16,6 @@
 
 package main
 
-
 /*
 #cgo LDFLAGS: -lep11
 #cgo CFLAGS: -I/usr/include/ep11 -I/usr/include/opencryptoki
@@ -30,43 +29,42 @@ package main
 */
 import "C"
 import (
-	"github.com/jyg007/ep11go/ep11"
-	"fmt"
-	"os"
 	"encoding/hex"
+	"fmt"
+	"github.com/jyg007/ep11go/ep11"
 	"log"
+	"os"
 )
-
 
 func main() {
 
-       hsmTarget := os.Getenv("EP11_IBM_TARGET_HSM")
+	hsmTarget := os.Getenv("EP11_IBM_TARGET_HSM")
 
-        // Optional: Fallback if the variable is empty
-        if hsmTarget == "" {
-            log.Fatalf("EP11_IBM_TARGET_HSM not set, using default: %s", hsmTarget)
-                
-        }
+	// Optional: Fallback if the variable is empty
+	if hsmTarget == "" {
+		log.Fatalf("EP11_IBM_TARGET_HSM not set, using default: %s", hsmTarget)
 
-        target := ep11.HsmInit(hsmTarget)
+	}
+
+	target := ep11.HsmInit(hsmTarget)
 
 	var err error
-	aeskey, _  := hex.DecodeString(os.Args[1])
-	blob, _  := hex.DecodeString(os.Args[2])
+	aeskey, _ := hex.DecodeString(os.Args[1])
+	blob, _ := hex.DecodeString(os.Args[2])
 
 	iv := make([]byte, 16)
-        var blobWrapped ep11.KeyBlob
-        blobWrapped,err = ep11.WrapKey(target,
-                        ep11.Mech(C.CKM_AES_CBC_PAD, iv),
-                        aeskey,
-                        blob,
-                )
+	var blobWrapped ep11.KeyBlob
+	blobWrapped, err = ep11.WrapKey(target,
+		ep11.Mech(C.CKM_AES_CBC_PAD, iv),
+		aeskey,
+		blob,
+	)
 
 	if err != nil {
 		panic(fmt.Errorf("Wrap key error: %s", err))
 	}
-                
-        //encryptedWithIV := append(iv, blobWrapped...)
-        //fmt.Printf("\nWrapped with IV:\n%x\n", encryptedWithIV)
-        fmt.Printf("%x\n", blobWrapped)
+
+	//encryptedWithIV := append(iv, blobWrapped...)
+	//fmt.Printf("\nWrapped with IV:\n%x\n", encryptedWithIV)
+	fmt.Printf("%x\n", blobWrapped)
 }

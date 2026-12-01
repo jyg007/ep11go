@@ -16,7 +16,6 @@
 
 package main
 
-
 /*
 #cgo LDFLAGS: -lep11
 #cgo CFLAGS: -I/usr/include/ep11 -I/usr/include/opencryptoki
@@ -30,34 +29,33 @@ package main
 */
 import "C"
 import (
-	"github.com/jyg007/ep11go/ep11"
-	"fmt"
-	"os"
 	"encoding/hex"
+	"fmt"
+	"github.com/jyg007/ep11go/ep11"
+	"os"
 )
-
 
 func main() {
 
 	var err error
-	aeskey, _  := hex.DecodeString(os.Args[1])
-	blob, _  := hex.DecodeString(os.Args[2])
+	aeskey, _ := hex.DecodeString(os.Args[1])
+	blob, _ := hex.DecodeString(os.Args[2])
 
 	target := ep11.HsmInit("3.19")
 
-        iv, _ :=ep11.GenerateRandom(target,16 )
+	iv, _ := ep11.GenerateRandom(target, 16)
 
-        var blobWrapped ep11.KeyBlob
-        blobWrapped,err = ep11.WrapKey(target,
-                        ep11.Mech(C.CKM_AES_CBC_PAD, iv),
-                        aeskey,
-                        blob,
-                )
+	var blobWrapped ep11.KeyBlob
+	blobWrapped, err = ep11.WrapKey(target,
+		ep11.Mech(C.CKM_AES_CBC_PAD, iv),
+		aeskey,
+		blob,
+	)
 
 	if err != nil {
 		panic(fmt.Errorf("Wrap key error: %s", err))
 	}
-                
-        encryptedWithIV := append(iv, blobWrapped...)
-        fmt.Printf("\nWrapped with IV:\n%x\n", encryptedWithIV)
+
+	encryptedWithIV := append(iv, blobWrapped...)
+	fmt.Printf("\nWrapped with IV:\n%x\n", encryptedWithIV)
 }
