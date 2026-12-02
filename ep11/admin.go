@@ -399,26 +399,36 @@ type InnerXCPRequestKeyPart struct {
 	Signatures []byte `asn1:"octet"`
 }
 
-func SignKeyPart(target C.target_t, hsmDomain uint32, keypart, spi []byte, privKey []byte) ([]byte, error) {
+func SignKeyPart(target C.target_t, hsmDomain uint32, keypart, spi []byte, privKey []byte, isEC ...bool) ([]byte, error) {
+	useEC := len(isEC) > 0 && isEC[0]
+	var payloadBytes []byte
 
+	if useEC {
+		// EC: already encoded as CMS KeyAgreeRecipientInfo
+		payloadBytes = keypart
+	} else {
+		// RSA: existing behavior
+		payload := KeyTransRecipientInfo{
+			Version: 2,
+			RID:     spi,
+			KeyEncryptionAlgorithm: AlgorithmIdentifier{
+				Algorithm:  oidRSAEncryption,
+				Parameters: asnNull,
+			},
+			EncryptedKey: keypart,
+		}
+
+		var err error
+		payloadBytes, err = asn1.Marshal(payload)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal RecipientInfo: %w", err)
+		}
+	}
 	resp, err := AdminQuery(target, hsmDomain, C.XCP_ADMQ_DOMADMIN)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query domain : %w", err)
 	}
 
-	payload := KeyTransRecipientInfo{
-		Version: 2,
-		RID:     spi,
-		KeyEncryptionAlgorithm: AlgorithmIdentifier{
-			Algorithm:  oidRSAEncryption,
-			Parameters: asnNull,
-		},
-		EncryptedKey: keypart,
-	}
-	payloadBytes, err := asn1.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal AdminBlock: %w", err)
-	}
 	var p1 [4]byte
 	binary.BigEndian.PutUint32(p1[:], C.XCP_ADM_IMPORT_WK)
 

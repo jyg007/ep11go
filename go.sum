@@ -1,3 +1,5 @@
+github.com/barklan/go-cryptobin v1.0.1 h1:WulPH5bkC/q6Gv3YW0b1HqcS2VrSr20SH0j1c38cnTA=
+github.com/barklan/go-cryptobin v1.0.1/go.mod h1:/LIU9TgZg6E/mxr71vulHkfBmVhwjHcksaGMwsso1CI=
 github.com/gorilla/mux v1.8.1 h1:TuBL49tXwgrFYWhqrNgrUNEY92u81SPhu7sTdzQEiWY=
 github.com/gorilla/mux v1.8.1/go.mod h1:AKf9I4AEqPTmMytcMc0KkNouC66V3BtZ4qD5fmWSiMQ=
 github.com/mattn/go-sqlite3 v1.14.32 h1:JD12Ag3oLy1zQA+BNn74xRgaBbdhbNIDYvQUEuuErjs=
