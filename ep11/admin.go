@@ -363,6 +363,12 @@ var oidMLDSA87Admin = asn1.ObjectIdentifier{
 var oidSHA512Admin = asn1.ObjectIdentifier{
 	2, 16, 840, 1, 101, 3, 4, 2, 3,
 }
+var oidSHAKE256 = asn1.ObjectIdentifier{
+	2, 16, 840, 1, 101, 3, 4, 2, 12,
+}
+var oidDilithiumR2_87 = asn1.ObjectIdentifier{
+	1, 3, 6, 1, 4, 1, 2, 267, 1, 8, 7,
+}
 
 var asnNull = asn1.RawValue{Tag: 5, Class: 0}
 
@@ -418,11 +424,11 @@ func ParsePrivateKey(privBytes []byte) (crypto.Signer, error) {
 	}
 	// OpenSSL ML-DSA PKCS#8 containing seed + expanded key.
 	// OpenSSL ML-DSA PKCS#8 containing seed + expanded key.
-if key, err := parseMLDSABoth(der); err == nil {
-    return key, nil
-} else {
-    fmt.Printf("[DEBUG] ML-DSA parsing failed: %v\n", err)
-}
+	if key, err := parseMLDSABoth(der); err == nil {
+		return key, nil
+	} else {
+		fmt.Printf("[DEBUG] ML-DSA parsing failed: %v\n", err)
+	}
 	return nil, errors.New(
 		"unsupported private key: expected RSA, NIST EC, " +
 			"Brainpool EC, or seed-only ML-DSA",
@@ -564,31 +570,48 @@ func GenerateSignatures(
 				Algorithm: oidECDSAWithSHA256,
 			}
 		case *mldsa.PrivateKey:
-			digestAlgorithm = AlgorithmIdentifier{
-				Algorithm: oidSHA512Admin,
-			        Parameters: asnNull,
-			}
+			/*
+				digestAlgorithm = AlgorithmIdentifier{
+					Algorithm: oidSHA512Admin,
+				        Parameters: asnNull,
+				}
+			*/
 			pub := key.PublicKey()
 			pubBytes = pub.Bytes()
-
-			var sigOID asn1.ObjectIdentifier
-
-			switch pub.Parameters() {
-			case mldsa.MLDSA44():
-				sigOID = oidMLDSA44Admin
-
-			case mldsa.MLDSA65():
-				sigOID = oidMLDSA65Admin
-
-			case mldsa.MLDSA87():
-				sigOID = oidMLDSA87Admin
-
-			default:
+			// Diagnostic only: map ML-DSA-87 to legacy
+			// IBM Dilithium Round 2 (8-7) identifiers.
+			if pub.Parameters() != mldsa.MLDSA87() {
 				return nil, errors.New(
-					"unsupported ML-DSA parameter set",
+					"diagnostic mapping only supports ML-DSA-87",
 				)
 			}
+			digestAlgorithm = AlgorithmIdentifier{
+				Algorithm:  oidSHAKE256,
+				Parameters: asnNull,
+			}
 
+			signatureAlgorithm = AlgorithmIdentifier{
+				Algorithm:  oidDilithiumR2_87,
+				Parameters: asnNull,
+			}
+			/*
+					var sigOID asn1.ObjectIdentifier
+
+					switch pub.Parameters() {
+					case mldsa.MLDSA44():
+						sigOID = oidMLDSA44Admin
+
+					case mldsa.MLDSA65():
+						sigOID = oidMLDSA65Admin
+
+					case mldsa.MLDSA87():
+						sigOID = oidMLDSA87Admin
+				default:
+						return nil, errors.New(
+							"unsupported ML-DSA parameter set",
+						)
+					}
+			*/
 			// Pure ML-DSA signs the original command block.
 			signature, err = key.Sign(
 				rand.Reader,
@@ -610,12 +633,11 @@ func GenerateSignatures(
 					"ML-DSA verification failed: %w", err,
 				)
 			}
-			signatureAlgorithm = AlgorithmIdentifier{
-				Algorithm: sigOID,
-			}
-			digestAlgorithm = AlgorithmIdentifier{
-				Algorithm: oidSHA512Admin,
-			}
+			/*
+				signatureAlgorithm = AlgorithmIdentifier{
+					Algorithm: sigOID,
+				}
+			*/
 		default:
 			return nil, fmt.Errorf(
 				"unsupported private key type %T",

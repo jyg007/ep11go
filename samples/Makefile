@@ -7,7 +7,7 @@ all:
 	@mkdir -p $(BIN_DIR)
 	@for sample in $(SAMPLES); do \
 		echo "Building $$sample"; \
-		go build -o $(BIN_DIR)/$$sample ./$$sample.go; \
+		GOFIPS140=v1.26.0 go build -o $(BIN_DIR)/$$sample ./$$sample.go; \
 	done
 
 clean:
