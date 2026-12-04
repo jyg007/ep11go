@@ -278,6 +278,7 @@ func queryAdminInfo(
 	fmt.Printf("ADMINDOMAIN=%x\n", domainDER)
 	fmt.Printf("MODULEID=%x\n", moduleDER)
 	fmt.Printf("CTRLP=%x\n", controlPoints)
+	fmt.Printf("ATTR=%x\n", attrsResp.Response)
 	fmt.Printf("SIGTHR=%d\n", sigThr)
 	fmt.Printf("REVTHR=%d\n", revThr)
 	fmt.Printf("ALLOWED_SKIS=%s\n", strings.Join(skis, ","))

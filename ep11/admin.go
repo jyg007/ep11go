@@ -12,6 +12,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -21,8 +22,220 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/DominicBreuker/ivory/brainpool"
 	"math/big"
 )
+
+var oidBrainpoolP256r1 = asn1.ObjectIdentifier{
+	1, 3, 36, 3, 3, 2, 8, 1, 1, 7,
+}
+
+var oidBrainpoolP384r1 = asn1.ObjectIdentifier{
+	1, 3, 36, 3, 3, 2, 8, 1, 1, 11,
+}
+
+var oidBrainpoolP512r1 = asn1.ObjectIdentifier{
+	1, 3, 36, 3, 3, 2, 8, 1, 1, 13,
+}
+
+var oidECPublicKeyAdmin = asn1.ObjectIdentifier{
+	1, 2, 840, 10045, 2, 1,
+}
+
+type pkcs8PrivateKeyInfo struct {
+	Version    int
+	Algorithm  AlgorithmIdentifier
+	PrivateKey []byte
+}
+
+type sec1PrivateKey struct {
+	Version    int
+	PrivateKey []byte
+	Parameters asn1.ObjectIdentifier `asn1:"optional,explicit,tag:0"`
+	PublicKey  asn1.BitString        `asn1:"optional,explicit,tag:1"`
+}
+
+func brainpoolCurveFromOID(
+	oid asn1.ObjectIdentifier,
+) (brainpool.Curve, error) {
+
+	switch {
+	case oid.Equal(oidBrainpoolP256r1):
+		return brainpool.P256r1(), nil
+
+	case oid.Equal(oidBrainpoolP384r1):
+		return brainpool.P384r1(), nil
+
+	case oid.Equal(oidBrainpoolP512r1):
+		return brainpool.P512r1(), nil
+
+	default:
+		return nil, fmt.Errorf(
+			"unsupported Brainpool curve OID: %s", oid,
+		)
+	}
+}
+
+func parseBrainpoolPrivateKey(
+	der []byte,
+) (crypto.Signer, error) {
+
+	var scalar []byte
+	var curveOID asn1.ObjectIdentifier
+
+	// First try PKCS#8.
+	var p8 pkcs8PrivateKeyInfo
+
+	rest, err := asn1.Unmarshal(der, &p8)
+
+	if err == nil && len(rest) == 0 &&
+		p8.Algorithm.Algorithm.Equal(oidECPublicKeyAdmin) {
+
+		if _, err := asn1.Unmarshal(
+			p8.Algorithm.Parameters.FullBytes,
+			&curveOID,
+		); err != nil {
+			return nil, fmt.Errorf(
+				"invalid EC curve OID: %w", err,
+			)
+		}
+
+		var sec1 sec1PrivateKey
+
+		rest, err := asn1.Unmarshal(p8.PrivateKey, &sec1)
+		if err != nil || len(rest) != 0 || sec1.Version != 1 {
+			return nil, fmt.Errorf(
+				"invalid SEC1 key inside PKCS#8",
+			)
+		}
+
+		if len(sec1.Parameters) != 0 &&
+			!sec1.Parameters.Equal(curveOID) {
+			return nil, errors.New(
+				"conflicting EC curve identifiers",
+			)
+		}
+
+		scalar = sec1.PrivateKey
+
+	} else {
+		// Raw SEC1 EC private key.
+		var sec1 sec1PrivateKey
+
+		rest, err := asn1.Unmarshal(der, &sec1)
+		if err != nil || len(rest) != 0 || sec1.Version != 1 {
+			return nil, errors.New(
+				"invalid Brainpool SEC1 private key",
+			)
+		}
+
+		curveOID = sec1.Parameters
+		scalar = sec1.PrivateKey
+	}
+
+	curve, err := brainpoolCurveFromOID(curveOID)
+	if err != nil {
+		return nil, err
+	}
+
+	return brainpool.NewPrivateKey(curve, scalar)
+}
+
+// parseMLDSABoth converts an ML-DSA PKCS#8 "both" key
+// into seed-only PKCS#8 and parses it with Go crypto/x509.
+func parseMLDSABoth(der []byte) (crypto.Signer, error) {
+
+	var p8 struct {
+		Version    int
+		Algorithm  AlgorithmIdentifier
+		PrivateKey []byte
+	}
+
+	rest, err := asn1.Unmarshal(der, &p8)
+	if err != nil || len(rest) != 0 {
+		return nil, fmt.Errorf("invalid ML-DSA PKCS#8")
+	}
+
+	var expectedExpanded int
+
+	switch {
+	case p8.Algorithm.Algorithm.Equal(oidMLDSA44Admin):
+		expectedExpanded = 2560
+
+	case p8.Algorithm.Algorithm.Equal(oidMLDSA65Admin):
+		expectedExpanded = 4032
+
+	case p8.Algorithm.Algorithm.Equal(oidMLDSA87Admin):
+		expectedExpanded = 4896
+
+	default:
+		return nil, errors.New("not an ML-DSA private key")
+	}
+
+	if len(p8.Algorithm.Parameters.FullBytes) != 0 {
+		return nil, errors.New("unexpected ML-DSA parameters")
+	}
+
+	var both struct {
+		Seed        []byte
+		ExpandedKey []byte
+	}
+
+	rest, err = asn1.Unmarshal(p8.PrivateKey, &both)
+	if err != nil || len(rest) != 0 {
+		return nil, fmt.Errorf("invalid ML-DSA both encoding")
+	}
+
+	if len(both.Seed) != 32 {
+		return nil, fmt.Errorf(
+			"invalid ML-DSA seed length: %d",
+			len(both.Seed),
+		)
+	}
+
+	if len(both.ExpandedKey) != expectedExpanded {
+		return nil, fmt.Errorf(
+			"invalid ML-DSA expanded key length: %d",
+			len(both.ExpandedKey),
+		)
+	}
+
+	// RFC 9881 seed-only encoding:
+	// [0] IMPLICIT OCTET STRING containing the 32-byte seed.
+	seedDER, err := asn1.Marshal(asn1.RawValue{
+		Class: 2,
+		Tag:   0,
+		Bytes: both.Seed,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	p8.PrivateKey = seedDER
+
+	seedOnlyDER, err := asn1.Marshal(p8)
+	if err != nil {
+		return nil, err
+	}
+
+	key, err := x509.ParsePKCS8PrivateKey(seedOnlyDER)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"cannot parse ML-DSA seed-only key: %w",
+			err,
+		)
+	}
+
+	signer, ok := key.(crypto.Signer)
+	if !ok {
+		return nil, fmt.Errorf(
+			"ML-DSA key does not implement crypto.Signer: %T",
+			key,
+		)
+	}
+
+	return signer, nil
+}
 
 // Simplified types to match your internal IBM types
 type AdminBlock struct {
@@ -135,74 +348,84 @@ var oidSHA256 = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 1}
 var oidSHA256WithRSA = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 11}
 var oidECDSAWithSHA256 = asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 2}
 var oidRSAEncryption = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 1}
+var oidMLDSA44Admin = asn1.ObjectIdentifier{
+	2, 16, 840, 1, 101, 3, 4, 3, 17,
+}
+
+var oidMLDSA65Admin = asn1.ObjectIdentifier{
+	2, 16, 840, 1, 101, 3, 4, 3, 18,
+}
+
+var oidMLDSA87Admin = asn1.ObjectIdentifier{
+	2, 16, 840, 1, 101, 3, 4, 3, 19,
+}
+
+var oidSHA512Admin = asn1.ObjectIdentifier{
+	2, 16, 840, 1, 101, 3, 4, 2, 3,
+}
 
 var asnNull = asn1.RawValue{Tag: 5, Class: 0}
 
-// parseRSAPrivateKeyPEM parses a PEM-encoded RSA private key.
-// Supports both PKCS#1 ("RSA PRIVATE KEY") and PKCS#8 ("PRIVATE KEY").
 func ParsePrivateKey(privBytes []byte) (crypto.Signer, error) {
-	der := privBytes
 
-	// If PEM encoded, extract the DER payload.
-	if block, _ := pem.Decode(privBytes); block != nil {
+	der := privBytes
+	pemType := ""
+
+	if block, rest := pem.Decode(privBytes); block != nil {
+		if len(bytes.TrimSpace(rest)) != 0 {
+			return nil, errors.New(
+				"unexpected data after private key PEM block",
+			)
+		}
+
+		pemType = block.Type
 		der = block.Bytes
 
-		switch block.Type {
-		case "RSA PRIVATE KEY":
-			key, err := x509.ParsePKCS1PrivateKey(der)
-			if err != nil {
-				return nil, fmt.Errorf(
-					"failed to parse PKCS#1 RSA private key: %w",
-					err,
-				)
-			}
-			return key, nil
-
-		case "EC PRIVATE KEY":
-			key, err := x509.ParseECPrivateKey(der)
-			if err != nil {
-				return nil, fmt.Errorf(
-					"failed to parse SEC1 EC private key: %w",
-					err,
-				)
-			}
-			return key, nil
-
-		case "PRIVATE KEY":
-			// PKCS#8 is parsed below.
-
+		switch pemType {
+		case "PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY":
 		default:
 			return nil, fmt.Errorf(
 				"unsupported PEM private key type %q",
-				block.Type,
+				pemType,
 			)
 		}
 	}
 
-	// PKCS#8 can contain RSA or EC private keys.
+	// Standard PKCS#8: RSA, NIST EC, ML-DSA.
 	if key, err := x509.ParsePKCS8PrivateKey(der); err == nil {
 		signer, ok := key.(crypto.Signer)
 		if !ok {
 			return nil, fmt.Errorf(
-				"PKCS#8 private key type %T does not implement crypto.Signer",
-				key,
+				"unsupported private key type %T", key,
 			)
 		}
 		return signer, nil
 	}
 
-	// Raw DER PKCS#1 RSA.
+	// PKCS#1 RSA.
 	if key, err := x509.ParsePKCS1PrivateKey(der); err == nil {
 		return key, nil
 	}
 
-	// Raw DER SEC1 EC.
+	// SEC1 NIST EC.
 	if key, err := x509.ParseECPrivateKey(der); err == nil {
 		return key, nil
 	}
 
+	// Brainpool SEC1 or PKCS#8.
+	if key, err := parseBrainpoolPrivateKey(der); err == nil {
+		return key, nil
+	}
+	// OpenSSL ML-DSA PKCS#8 containing seed + expanded key.
+	// OpenSSL ML-DSA PKCS#8 containing seed + expanded key.
+if key, err := parseMLDSABoth(der); err == nil {
+    return key, nil
+} else {
+    fmt.Printf("[DEBUG] ML-DSA parsing failed: %v\n", err)
+}
 	return nil, errors.New(
-		"unsupported private key encoding; expected PKCS#8, PKCS#1 RSA, or SEC1 EC in PEM or DER",
+		"unsupported private key: expected RSA, NIST EC, " +
+			"Brainpool EC, or seed-only ML-DSA",
 	)
 }
 
@@ -231,6 +454,10 @@ func GenerateSignatures(
 			signatureAlgorithm AlgorithmIdentifier
 		)
 
+		digestAlgorithm := AlgorithmIdentifier{
+			Algorithm:  oidSHA256,
+			Parameters: asnNull,
+		}
 		switch key := priv.(type) {
 		case *rsa.PrivateKey:
 			/*
@@ -271,90 +498,124 @@ func GenerateSignatures(
 				Algorithm:  oidSHA256WithRSA,
 				Parameters: asnNull,
 			}
-
 		case *ecdsa.PrivateKey:
-			if key.Curve != elliptic.P521() {
-				return nil, fmt.Errorf(
-					"unsupported EC curve %s; expected P-521",
-					key.Curve.Params().Name,
-				)
-			}
 
-			if key.X == nil || key.Y == nil {
+			if key.X == nil || key.Y == nil ||
+				!key.Curve.IsOnCurve(key.X, key.Y) {
 				return nil, errors.New(
-					"P-521 private key has no public-key coordinates",
+					"invalid EC public key",
 				)
 			}
 
-			if !key.Curve.IsOnCurve(key.X, key.Y) {
-				return nil, errors.New(
-					"P-521 public key is not on the expected curve",
-				)
-			}
-
-			/*
-			   EC SKI calculation confirmed with your certificate:
-
-			       SHA-256(04 || X || Y)
-
-			   elliptic.Marshal returns the uncompressed EC point.
-			   P-521 output must be 133 bytes:
-			       1 byte   0x04
-			       66 bytes X
-			       66 bytes Y
-			*/
 			pubBytes = elliptic.Marshal(
 				key.Curve,
 				key.X,
 				key.Y,
 			)
 
-			if len(pubBytes) != 133 {
-				return nil, fmt.Errorf(
-					"unexpected P-521 public point length %d; expected 133",
-					len(pubBytes),
-				)
-			}
-
-			/*
-			   SignASN1 returns a DER-encoded ECDSA-Sig-Value:
-
-			       SEQUENCE {
-			           r INTEGER,
-			           s INTEGER
-			       }
-			*/
 			signature, err = ecdsa.SignASN1(
 				rand.Reader,
 				key,
 				digest[:],
 			)
 			if err != nil {
-				return nil, fmt.Errorf(
-					"P-521 ECDSA signing failed: %w",
-					err,
-				)
+				return nil, err
 			}
 
-			// Verify locally before sending it to the HSM.
 			if !ecdsa.VerifyASN1(
 				&key.PublicKey,
 				digest[:],
 				signature,
 			) {
 				return nil, errors.New(
-					"generated P-521 signature failed local verification",
+					"ECDSA signature verification failed",
 				)
 			}
 
-			/*
-			   ecdsa-with-SHA256 AlgorithmIdentifier parameters
-			   are intentionally absent, not ASN.1 NULL.
-			*/
 			signatureAlgorithm = AlgorithmIdentifier{
 				Algorithm: oidECDSAWithSHA256,
 			}
+		case *brainpool.PrivateKey:
 
+			pubBytes = key.PublicKey().Bytes()
+
+			signature, err = key.Sign(
+				rand.Reader,
+				digest[:],
+				crypto.SHA256,
+			)
+			if err != nil {
+				return nil, fmt.Errorf(
+					"Brainpool signing failed: %w", err,
+				)
+			}
+
+			if !brainpool.VerifyASN1(
+				key.PublicKey(),
+				digest[:],
+				signature,
+			) {
+				return nil, errors.New(
+					"Brainpool signature verification failed",
+				)
+			}
+
+			signatureAlgorithm = AlgorithmIdentifier{
+				Algorithm: oidECDSAWithSHA256,
+			}
+		case *mldsa.PrivateKey:
+			digestAlgorithm = AlgorithmIdentifier{
+				Algorithm: oidSHA512Admin,
+			        Parameters: asnNull,
+			}
+			pub := key.PublicKey()
+			pubBytes = pub.Bytes()
+
+			var sigOID asn1.ObjectIdentifier
+
+			switch pub.Parameters() {
+			case mldsa.MLDSA44():
+				sigOID = oidMLDSA44Admin
+
+			case mldsa.MLDSA65():
+				sigOID = oidMLDSA65Admin
+
+			case mldsa.MLDSA87():
+				sigOID = oidMLDSA87Admin
+
+			default:
+				return nil, errors.New(
+					"unsupported ML-DSA parameter set",
+				)
+			}
+
+			// Pure ML-DSA signs the original command block.
+			signature, err = key.Sign(
+				rand.Reader,
+				cmdBlock,
+				&mldsa.Options{},
+			)
+			if err != nil {
+				return nil, fmt.Errorf(
+					"ML-DSA signing failed: %w", err,
+				)
+			}
+			if err := mldsa.Verify(
+				pub,
+				cmdBlock,
+				signature,
+				&mldsa.Options{},
+			); err != nil {
+				return nil, fmt.Errorf(
+					"ML-DSA verification failed: %w", err,
+				)
+			}
+			signatureAlgorithm = AlgorithmIdentifier{
+				Algorithm: sigOID,
+			}
+			digestAlgorithm = AlgorithmIdentifier{
+				Algorithm: oidSHA512Admin,
+			}
 		default:
 			return nil, fmt.Errorf(
 				"unsupported private key type %T",
@@ -367,16 +628,10 @@ func GenerateSignatures(
 		si := SignerInfo{
 			Version:              3,
 			SubjectKeyIdentifier: ski[:],
-
-			DigestAlgorithm: AlgorithmIdentifier{
-				Algorithm:  oidSHA256,
-				Parameters: asnNull,
-			},
-
-			SignatureAlgorithm: signatureAlgorithm,
-			Signature:          signature,
+			DigestAlgorithm:      digestAlgorithm,
+			SignatureAlgorithm:   signatureAlgorithm,
+			Signature:            signature,
 		}
-
 		der, err := asn1.Marshal(si)
 		if err != nil {
 			return nil, fmt.Errorf(
@@ -528,6 +783,8 @@ func _AdminCommand(
 		}
 	}
 	//    fmt.Printf("%x",derBytes)
+	//fmt.Printf("[DEBUG] Signatures DER: %x\n", signatures)
+
 	// Submit administrative command
 	response, err := EP11admin(target, derBytes, signatures)
 	if err != nil {

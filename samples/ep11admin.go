@@ -22,28 +22,35 @@ import (
 	"strings"
 )
 
-// ExtractSKIs parses a payload of concatenated SHA-256 SKIs
-// and returns a slice of hex-encoded SKIs.
+// ExtractSKIs parses a payload of concatenated SHA-256 SKIs.
 func ExtractSKIs(payload []byte) []string {
-	const skiSize = 32
-	count := len(payload) / skiSize
+    const skiSize = 32
 
-	skis := make([]string, 0, count)
+    count := len(payload) / skiSize
+    skis := make([]string, 0, count)
 
-	for i := 0; i < count; i++ {
-		start := i * skiSize
-		end := start + skiSize
-		skis = append(skis, hex.EncodeToString(payload[start:end]))
-	}
+    for i := 0; i < count; i++ {
+        start := i * skiSize
+        end := start + skiSize
 
-	// Optional: handle trailing/partial data
-	if len(payload)%skiSize != 0 {
-		remainder := payload[count*skiSize:]
-		fmt.Printf("Trailing/Partial Data (%d bytes): %x\n", len(remainder), remainder)
-	}
+        skis = append(
+            skis,
+            hex.EncodeToString(payload[start:end]),
+        )
+    }
 
-	return skis
+    if len(payload)%skiSize != 0 {
+        remainder := payload[count*skiSize:]
+        fmt.Printf(
+            "Trailing/Partial Data (%d bytes): %x\n",
+            len(remainder),
+            remainder,
+        )
+    }
+
+    return skis
 }
+
 
 func adminAttrName(index uint32) string {
 	switch index {

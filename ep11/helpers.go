@@ -2,11 +2,7 @@ package ep11
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rsa"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/asn1"
 	"encoding/hex"
 	"encoding/pem"
@@ -24,6 +20,107 @@ const DefaultKeyHex = "2d2d2d2d2d424547494e2050524956415445204b45592d2d2d2d2d0a4
 type pkcs1RSAPub struct {
 	N *big.Int
 	E int
+}
+
+var (
+	oidRSA = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 1}
+	oidEC  = asn1.ObjectIdentifier{1, 2, 840, 10045, 2, 1}
+
+	oidMLDSA44 = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 17}
+	oidMLDSA65 = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 18}
+	oidMLDSA87 = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 19}
+)
+
+// extractCertificatePublicKey extracts the subjectPublicKey BIT STRING
+// without relying on crypto/x509's supported key algorithms.
+func extractCertificatePublicKey(der []byte) ([]byte, asn1.ObjectIdentifier, error) {
+	var cert asn1.RawValue
+
+	rest, err := asn1.Unmarshal(der, &cert)
+	if err != nil || len(rest) != 0 ||
+		cert.Class != 0 || cert.Tag != asn1.TagSequence ||
+		!cert.IsCompound {
+		return nil, nil, fmt.Errorf("invalid X.509 certificate")
+	}
+
+	// Certificate ::= SEQUENCE {
+	//     tbsCertificate,
+	//     signatureAlgorithm,
+	//     signatureValue
+	// }
+	var tbs asn1.RawValue
+
+	rest, err = asn1.Unmarshal(cert.Bytes, &tbs)
+	if err != nil || tbs.Class != 0 ||
+		tbs.Tag != asn1.TagSequence || !tbs.IsCompound {
+		return nil, nil, fmt.Errorf("invalid TBSCertificate")
+	}
+
+	// Ensure the outer certificate has its remaining two fields.
+	var sigAlg, sigValue asn1.RawValue
+	rest, err = asn1.Unmarshal(rest, &sigAlg)
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid signature algorithm: %w", err)
+	}
+	rest, err = asn1.Unmarshal(rest, &sigValue)
+	if err != nil || len(rest) != 0 ||
+		sigAlg.Tag != asn1.TagSequence ||
+		sigValue.Tag != asn1.TagBitString {
+		return nil, nil, fmt.Errorf("invalid certificate signature fields")
+	}
+
+	data := tbs.Bytes
+
+	// Optional [0] EXPLICIT version.
+	var field asn1.RawValue
+	next, err := asn1.Unmarshal(data, &field)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if field.Class == 2 && field.Tag == 0 {
+		data = next
+	}
+
+	// Skip:
+	// serialNumber, signature, issuer, validity, subject.
+	for i := 0; i < 5; i++ {
+		var ignored asn1.RawValue
+		data, err = asn1.Unmarshal(data, &ignored)
+		if err != nil {
+			return nil, nil, fmt.Errorf(
+				"invalid TBSCertificate field %d: %w", i, err,
+			)
+		}
+	}
+
+	// Extract SubjectPublicKeyInfo.
+	var spkiDER asn1.RawValue
+	_, err = asn1.Unmarshal(data, &spkiDER)
+	if err != nil || spkiDER.Class != 0 ||
+		spkiDER.Tag != asn1.TagSequence || !spkiDER.IsCompound {
+		return nil, nil, fmt.Errorf("invalid SubjectPublicKeyInfo")
+	}
+
+	var spki struct {
+		Algorithm struct {
+			Algorithm  asn1.ObjectIdentifier
+			Parameters asn1.RawValue `asn1:"optional"`
+		}
+		PublicKey asn1.BitString
+	}
+
+	rest, err = asn1.Unmarshal(spkiDER.FullBytes, &spki)
+	if err != nil || len(rest) != 0 {
+		return nil, nil, fmt.Errorf("cannot decode SubjectPublicKeyInfo")
+	}
+
+	if spki.PublicKey.BitLength == 0 ||
+		spki.PublicKey.BitLength%8 != 0 {
+		return nil, nil, fmt.Errorf("invalid public key BIT STRING")
+	}
+
+	return spki.PublicKey.Bytes, spki.Algorithm.Algorithm, nil
 }
 
 // LoadSKIBytes loads a certificate from --cert-hex or --cert-file (or default)
@@ -89,56 +186,42 @@ func LoadSKIBytes(args []string) ([]byte, error) {
 		certBytes = block.Bytes
 	}
 
-	cert, err := x509.ParseCertificate(certBytes)
+	pubDER, algorithm, err := extractCertificatePublicKey(certBytes)
 	if err != nil {
 		return nil, fmt.Errorf("invalid certificate: %w", err)
 	}
 
-	var pubDER []byte
+	switch {
+	case algorithm.Equal(oidRSA):
+		// Preserve existing RSA behavior:
+		// SHA256(PKCS#1 RSAPublicKey DER).
+		// The subjectPublicKey BIT STRING already contains PKCS#1 DER.
 
-	switch pub := cert.PublicKey.(type) {
-
-	case *rsa.PublicKey:
-		// Keep your existing RSA behavior:
-		// SHA256(PKCS#1 RSAPublicKey DER)
-		rsaPub := pkcs1RSAPub{
-			N: pub.N,
-			E: pub.E,
-		}
-
-		pubDER, err = asn1.Marshal(rsaPub)
-		if err != nil {
+	case algorithm.Equal(oidEC):
+		// SHA256(encoded EC public point).
+		// Supports NIST and Brainpool curves.
+		if len(pubDER) == 0 || pubDER[0] != 0x04 {
 			return nil, fmt.Errorf(
-				"cannot marshal RSA public key: %w",
-				err,
+				"unsupported EC point encoding",
 			)
 		}
 
-	case *ecdsa.PublicKey:
-		// Restrict EC certificates to P-521.
-		if pub.Curve != elliptic.P521() {
-			return nil, fmt.Errorf(
-				"unsupported EC curve %s; expected P-521",
-				pub.Curve.Params().Name,
-			)
-		}
+	case algorithm.Equal(oidMLDSA44),
+		algorithm.Equal(oidMLDSA65),
+		algorithm.Equal(oidMLDSA87):
+		// SHA256(raw ML-DSA public key).
 
-		// DER SubjectPublicKeyInfo representation.
-		pubDER = elliptic.Marshal(
-			pub.Curve,
-			pub.X,
-			pub.Y,
-		)
 	default:
 		return nil, fmt.Errorf(
-			"unsupported certificate public key type %T",
-			cert.PublicKey,
+			"unsupported public key algorithm: %s",
+			algorithm.String(),
 		)
 	}
 
 	ski := sha256.Sum256(pubDER)
 
 	return ski[:], nil
+
 }
 
 func loadCertificateFile(filename string) ([]byte, error) {
@@ -241,7 +324,8 @@ func LoadCertBytes(args []string) ([]byte, error) {
 
 	// Make sure that what we are going to send to EP11
 	// is actually a DER-encoded X.509 certificate.
-	if _, err := x509.ParseCertificate(der); err != nil {
+	_, _, err = extractCertificatePublicKey(der)
+	if err != nil {
 		return nil, fmt.Errorf(
 			"cert: invalid X.509 certificate: %w",
 			err,

@@ -244,14 +244,14 @@ func dump2(data []byte) ([][]byte, error) {
 		tag := binary.BigEndian.Uint16(element[0:2])
 		index := binary.BigEndian.Uint32(element[2:6])
 		value := element[6:]
-
+/*
 		fmt.Printf(
 			"EP11 TLV: tag=%04x index=%d length=%d\n",
 			tag,
 			index,
 			len(value),
 		)
-
+*/
 		if tag == 0x0019 {
 			fmt.Printf(
 				"Found encrypted keypart: index=%d length=%d\n",
