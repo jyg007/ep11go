@@ -1,0 +1,8 @@
+gcc -Wall -Wextra -O2   sharedinfo.c   -o sharedinfo   -lep11
+gcc -Wall -Wextra -O2 test_signer.c -o test_signer -lep11
+gcc -Wall -Wextra -O2 test_signer_write.c -o test_signer_write -lep11
+gcc -Wall -Wextra -O2 test_signer_write.c -o test_signer_write -lep11
+gcc -Wall -Wextra -O2 \
+    -o get-oa-cert \
+    get-oa-cert.c \
+    -lep11 -lcrypto
