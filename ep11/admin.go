@@ -804,7 +804,7 @@ func _AdminCommand(
 			return AdminResponseBlock{}, fmt.Errorf("failed to generate signatures: %w", err)
 		}
 	}
-	//    fmt.Printf("%x",derBytes)
+	//    fmt.Printf("%x\n",derBytes)
 	//fmt.Printf("[DEBUG] Signatures DER: %x\n", signatures)
 
 	// Submit administrative command

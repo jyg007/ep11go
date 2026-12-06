@@ -24,33 +24,32 @@ import (
 
 // ExtractSKIs parses a payload of concatenated SHA-256 SKIs.
 func ExtractSKIs(payload []byte) []string {
-    const skiSize = 32
+	const skiSize = 32
 
-    count := len(payload) / skiSize
-    skis := make([]string, 0, count)
+	count := len(payload) / skiSize
+	skis := make([]string, 0, count)
 
-    for i := 0; i < count; i++ {
-        start := i * skiSize
-        end := start + skiSize
+	for i := 0; i < count; i++ {
+		start := i * skiSize
+		end := start + skiSize
 
-        skis = append(
-            skis,
-            hex.EncodeToString(payload[start:end]),
-        )
-    }
+		skis = append(
+			skis,
+			hex.EncodeToString(payload[start:end]),
+		)
+	}
 
-    if len(payload)%skiSize != 0 {
-        remainder := payload[count*skiSize:]
-        fmt.Printf(
-            "Trailing/Partial Data (%d bytes): %x\n",
-            len(remainder),
-            remainder,
-        )
-    }
+	if len(payload)%skiSize != 0 {
+		remainder := payload[count*skiSize:]
+		fmt.Printf(
+			"Trailing/Partial Data (%d bytes): %x\n",
+			len(remainder),
+			remainder,
+		)
+	}
 
-    return skis
+	return skis
 }
-
 
 func adminAttrName(index uint32) string {
 	switch index {
@@ -134,6 +133,50 @@ func AnalysePermissions(perm uint32) {
 	if len(enabled) > 0 {
 		fmt.Printf("    %s\n", strings.Join(enabled, " | "))
 	}
+}
+
+func origins(target ep11.Target_t, domain uint32) error {
+
+	resp, err := ep11.AdminQuery(
+		target,
+		domain,
+		C.XCP_ADMQ_WK_ORIGINS,
+	)
+	if err != nil {
+		return fmt.Errorf("query WK origins failed: %w", err)
+	}
+
+	const vpSize = 32
+
+	data := resp.Response
+
+	if len(data) < vpSize || len(data)%vpSize != 0 {
+		return fmt.Errorf(
+			"invalid WK origins response length: %d",
+			len(data),
+		)
+	}
+
+	count := len(data) / vpSize
+
+	// First VP is the complete WK verification pattern.
+	fmt.Printf("NEXT WK MKVP: %x\n", data[:vpSize])
+
+	// Remaining VPs are the individual key parts.
+	fmt.Printf("Number of key parts: %d\n", count-1)
+
+	for i := 1; i < count; i++ {
+		start := i * vpSize
+		end := start + vpSize
+
+		fmt.Printf(
+			"Key part VP %d: %x\n",
+			i,
+			data[start:end],
+		)
+	}
+
+	return nil
 }
 
 func PrintAdminAttributes(data []byte) {
@@ -373,7 +416,7 @@ func isImprintMode(target ep11.Target_t, domain uint32) (bool, error) {
 func main() {
 	if len(os.Args) < 4 {
 		fmt.Fprintf(os.Stderr,
-			"usage: %s <control-domain> <domain> <add|list|del|replace|setattr|getattr|clearmek|genrandommek|zero|final|imprint> [options]\n",
+			"usage: %s <control-domain> <domain> <add|list|del|replace|setattr|getattr|clearmek|genrandommek|zero|final|commit|origins|imprint> [options]\n",
 			os.Args[0],
 		)
 		os.Exit(1)
@@ -557,94 +600,9 @@ func main() {
 		); err != nil {
 			log.Fatal(err)
 		}
-
-	case "add2":
-		fs := flag.NewFlagSet("add", flag.ExitOnError)
-
-		certFile := fs.String(
-			"cert-file",
-			"",
-			"administrator certificate",
-		)
-
-		certHex := fs.String(
-			"cert-hex",
-			"",
-			"administrator certificate as hex",
-		)
-
-		keyFile := fs.String(
-			"key-file",
-			"",
-			"administrator signing key",
-		)
-
-		if err := fs.Parse(args); err != nil {
-			log.Fatal(err)
-		}
-
-		//
-		// Preserve LoadCertBytes default behavior.
-		//
-		var certArgs []string
-
-		switch {
-		case *certFile != "":
-			certArgs = []string{"--cert-file", *certFile}
-
-		case *certHex != "":
-			certArgs = []string{"--cert-hex", *certHex}
-
-		default:
-			// Empty args means:
-			// CERTFILE if defined, otherwise DefaultCertHex.
-			certArgs = nil
-		}
-
-		certBytes, err := ep11.LoadCertBytes(certArgs)
+	case "origins":
+		err := origins(target, domain)
 		if err != nil {
-			log.Fatalf("loading administrator certificate: %v", err)
-		}
-
-		imprint, err := isImprintMode(target, domain)
-		if err != nil {
-			log.Fatalf("cannot determine domain mode: %v", err)
-		}
-
-		var keys [][]byte
-
-		if imprint {
-			fmt.Println("Domain in imprint mode: no signature required")
-
-			if *keyFile != "" {
-				fmt.Println("Warning: --key-file ignored in imprint mode")
-			}
-		} else {
-			if *keyFile == "" {
-				log.Fatal("add requires --key-file in non-imprint mode")
-			}
-
-			keyBytes, err := ep11.LoadKeyBytes([]string{
-				"--key-file", *keyFile,
-			})
-			if err != nil {
-				log.Fatalf("loading signing key: %v", err)
-			}
-
-			keys = [][]byte{keyBytes}
-
-			fmt.Printf(
-				"Domain in non-imprint mode: signing with %s\n",
-				*keyFile,
-			)
-		}
-
-		if err := addAdmin(
-			target,
-			domain,
-			certBytes,
-			keys,
-		); err != nil {
 			log.Fatal(err)
 		}
 	case "del":

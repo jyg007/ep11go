@@ -18,7 +18,50 @@ import (
 	"strings"
 	//"strconv"
 	"log"
+	"unsafe"
 )
+
+func sessions(target ep11.Target_t) error {
+
+	max, available, err := GetSessionInfo(target)
+	if err != nil {
+		return err
+	}
+
+	fmt.Println("EP11 module session information")
+	fmt.Printf("Maximum EP11 sessions   : %d\n", max)
+	fmt.Printf("Available EP11 sessions : %d\n", available)
+
+	if available <= max {
+		fmt.Printf("Used EP11 sessions      : %d\n",
+			max-available)
+	}
+
+	return nil
+}
+
+func clearSessions(
+	target ep11.Target_t,
+	keyBytes []byte,
+) error {
+
+	_, err := ep11.ModuleAdminCommand(
+		target,
+		C.XCP_ADM_SESSION_REMOVE,
+		nil,
+		[][]byte{keyBytes},
+	)
+
+	if err != nil {
+		return fmt.Errorf(
+			"SESSION_REMOVE failed: %w",
+			err,
+		)
+	}
+
+	fmt.Println("EP11 sessions removed")
+	return nil
+}
 
 // ExtractSKIs parses a payload of concatenated SHA-256 SKIs
 // and returns a slice of hex-encoded SKIs.
@@ -225,10 +268,101 @@ func zero(target ep11.Target_t, keyBytes []byte) error {
 	return nil
 }
 
+func GetSessionInfo(target ep11.Target_t) (uint32, uint32, error) {
+
+	var caps C.uint32_t
+	capsLen := C.CK_ULONG(C.sizeof_uint32_t)
+
+	rc := C.m_get_xcp_info(
+		C.CK_VOID_PTR(unsafe.Pointer(&caps)),
+		&capsLen,
+		C.CK_IBM_XCPQ_EXT_CAPS,
+		0,
+		C.target_t(target),
+	)
+
+	if rc != C.CKR_OK {
+		return 0, 0, fmt.Errorf(
+			"EXT_CAPS failed: 0x%x", uint64(rc),
+		)
+	}
+
+	if capsLen != C.CK_ULONG(C.sizeof_uint32_t) {
+		return 0, 0, fmt.Errorf(
+			"unexpected EXT_CAPS length: %d", capsLen,
+		)
+	}
+
+	if caps == 0 {
+		return 0, 0, fmt.Errorf(
+			"extended capabilities unavailable",
+		)
+	}
+
+	values := make([]C.uint32_t, int(caps)*2)
+
+	valuesLen := C.CK_ULONG(
+		len(values) * int(C.sizeof_uint32_t),
+	)
+
+	rc = C.m_get_xcp_info(
+		C.CK_VOID_PTR(unsafe.Pointer(&values[0])),
+		&valuesLen,
+		C.CK_IBM_XCPQ_EXT_CAPLIST,
+		0,
+		C.target_t(target),
+	)
+
+	if rc != C.CKR_OK {
+		return 0, 0, fmt.Errorf(
+			"EXT_CAPLIST failed: 0x%x", uint64(rc),
+		)
+	}
+
+	if valuesLen%C.CK_ULONG(2*C.sizeof_uint32_t) != 0 {
+		return 0, 0, fmt.Errorf(
+			"invalid EXT_CAPLIST length: %d", valuesLen,
+		)
+	}
+
+	var maxSessions uint32
+	var availSessions uint32
+	var foundMax, foundAvail bool
+	count := int(valuesLen) / int(C.sizeof_uint32_t)
+
+	if count > len(values) {
+		return 0, 0, fmt.Errorf(
+			"EXT_CAPLIST exceeds allocated buffer",
+		)
+	}
+
+	for i := 0; i+1 < count; i += 2 {
+
+		switch values[i] {
+
+		case C.CK_IBM_XCPXQ_MAX_SESSIONS:
+			maxSessions = uint32(values[i+1])
+			foundMax = true
+
+		case C.CK_IBM_XCPXQ_AVAIL_SESSIONS:
+			availSessions = uint32(values[i+1])
+			foundAvail = true
+		}
+	}
+
+	if !foundMax || !foundAvail {
+		return 0, 0, fmt.Errorf(
+			"session capabilities not available",
+		)
+	}
+
+	return maxSessions, availSessions, nil
+}
+
 func main() {
 	if len(os.Args) < 3 {
 		fmt.Fprintf(os.Stderr,
-			"usage: %s <control-domain> <add|list|remove|setattr|getattr|zero> [options]\n",
+			"usage: %s <control-domain> <add|list|remove|setattr|getattr|zero|sessions|clearsessions> [options]\n",
 			os.Args[0],
 		)
 		os.Exit(1)
@@ -304,7 +438,22 @@ func main() {
 		           log.Fatal(err)
 		   }
 		*/
+	case "sessions":
 
+		if err := sessions(target); err != nil {
+			log.Fatal(err)
+		}
+
+	case "clearsessions":
+
+		keyBytes, err := ep11.LoadKeyBytes(args)
+		if err != nil {
+			log.Fatal(err)
+		}
+
+		if err := clearSessions(target, keyBytes); err != nil {
+			log.Fatal(err)
+		}
 	default:
 		log.Fatalf("unknown action: %q (expected add, list, or remove)", action)
 	}
