@@ -8,6 +8,7 @@ package ep11
 */
 import "C"
 import (
+	"bufio"
 	"bytes"
 	"crypto"
 	"crypto/ecdsa"
@@ -19,11 +20,15 @@ import (
 	"crypto/x509"
 	"encoding/asn1"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"github.com/DominicBreuker/ivory/brainpool"
 	"math/big"
+	"os"
+	"strconv"
+	"strings"
 )
 
 var oidBrainpoolP256r1 = asn1.ObjectIdentifier{
@@ -744,6 +749,125 @@ func SignKeyPart(target C.target_t, hsmDomain uint32, keypart, spi []byte, privK
 
 }
 
+func getXPNUMAdapter() (uint32, error) {
+	value := strings.TrimSpace(os.Getenv("EP11_XPNUM_ADAPTER"))
+
+	if value == "" {
+		fmt.Print("Enter XPNUM adapter (0-255): ")
+
+		reader := bufio.NewReader(os.Stdin)
+		input, err := reader.ReadString('\n')
+		if err != nil {
+			return 0, fmt.Errorf("reading adapter: %w", err)
+		}
+
+		value = strings.TrimSpace(input)
+	}
+
+	adapter, err := strconv.ParseUint(value, 10, 8)
+	if err != nil {
+		return 0, fmt.Errorf(
+			"invalid XPNUM adapter %q (expected 0-255): %w",
+			value, err,
+		)
+	}
+
+	return uint32(adapter), nil
+}
+
+func printXPNUM(
+	command, signatures []byte,
+	domain uint32,
+) {
+	adapter, err := getXPNUMAdapter()
+	if err != nil {
+		fmt.Printf("XPNUM adapter error: %v\n", err)
+		return
+	}
+
+	// Encode domain as 4-byte big-endian
+	var domainBytes [4]byte
+	binary.BigEndian.PutUint32(domainBytes[:], domain)
+
+	// XCP administrative request envelope
+	type XCPAdminRequest struct {
+		FunctionID []byte
+		Domain     []byte
+		Command    []byte
+		Signatures []byte
+	}
+
+	envelope := XCPAdminRequest{
+		FunctionID: []byte{0, 1, 0, 0x29},
+		Domain:     domainBytes[:],
+		Command:    command,
+		Signatures: signatures,
+	}
+
+	payload, err := asn1.Marshal(envelope)
+	if err != nil {
+		fmt.Printf("XPNUM encoding error: %v\n", err)
+		return
+	}
+
+	// Build 32-byte CPRB T4 header
+	header := make([]byte, 32)
+
+	binary.BigEndian.PutUint16(header[0:2], 32)
+	header[2] = 4
+	header[5] = 0x80
+
+	copy(header[6:8], "T4")
+
+	binary.BigEndian.PutUint32(header[12:16], domain)
+	binary.BigEndian.PutUint32(
+		header[28:32],
+		uint32(len(payload)),
+	)
+
+	// Complete CPRB
+	cprb := append(header, payload...)
+
+	fmt.Println("\n=== XPNUM DEBUG ===")
+	fmt.Printf("Adapter: %d\n", adapter)
+	fmt.Printf("Domain: %d\n", domain)
+	fmt.Printf("Admin DER length: %d\n", len(command))
+	fmt.Printf("SignerInfo length: %d\n", len(signatures))
+	fmt.Printf("CPRB length: %d\n", len(cprb))
+
+	fmt.Printf(
+		"PCI request;XPNUM   ;%d;0;%x\n",
+		adapter,
+		cprb,
+	)
+
+	fmt.Println("===================")
+}
+
+func getXPNUMEnvHex(name string, expectedLen int) ([]byte, error) {
+	value := strings.TrimSpace(os.Getenv(name))
+
+	if value == "" {
+		return nil, fmt.Errorf("%s is not set", name)
+	}
+
+	value = strings.TrimPrefix(value, "0x")
+
+	data, err := hex.DecodeString(value)
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s: %w", name, err)
+	}
+
+	if len(data) != expectedLen {
+		return nil, fmt.Errorf(
+			"%s must contain %d bytes, got %d",
+			name, expectedLen, len(data),
+		)
+	}
+
+	return data, nil
+}
+
 func AdminCommand(
 	target C.target_t,
 	hsmDomain uint32,
@@ -774,9 +898,58 @@ func _AdminCommand(
 	privKeys [][]byte,
 ) (AdminResponseBlock, error) {
 
-	resp, err := AdminQuery(target, hsmDomain, queryType)
-	if err != nil {
-		return AdminResponseBlock{}, fmt.Errorf("failed to query HSM: %w", err)
+	var resp AdminResponseBlock
+
+	if os.Getenv("EP11_XPNUM_DEBUG") == "1" {
+
+		var err error
+
+		resp.Domain, err = getXPNUMEnvHex("EP11_XPNUM_DOMAIN", 8)
+		if err != nil {
+			return AdminResponseBlock{}, err
+		}
+		/*
+		   resp.ModuleIdentifier, err = getXPNUMEnvHex(
+		       "EP11_XPNUM_MODULE_ID", 16,
+		   )
+		   if err != nil {
+		       return AdminResponseBlock{}, err
+		   }
+		*/
+		moduleID := os.Getenv("EP11_XPNUM_MODULE_ID")
+
+		if len(moduleID) != 16 {
+			return AdminResponseBlock{}, fmt.Errorf(
+				"EP11_XPNUM_MODULE_ID must be exactly 16 ASCII characters, got %d",
+				len(moduleID),
+			)
+		}
+
+		for _, c := range moduleID {
+			if c > 127 {
+				return AdminResponseBlock{}, fmt.Errorf(
+					"EP11_XPNUM_MODULE_ID must contain only ASCII characters",
+				)
+			}
+		}
+
+		resp.ModuleIdentifier = []byte(moduleID)
+
+		resp.TransactionCtr, err = getXPNUMEnvHex(
+			"EP11_XPNUM_TRANSACTION_CTR", 16,
+		)
+		if err != nil {
+			return AdminResponseBlock{}, err
+		}
+
+	} else {
+
+		var err error
+		resp, err = AdminQuery(target, hsmDomain, queryType)
+		if err != nil {
+			return AdminResponseBlock{},
+				fmt.Errorf("failed to query HSM: %w", err)
+		}
 	}
 
 	var p1 [4]byte
@@ -808,24 +981,30 @@ func _AdminCommand(
 	//fmt.Printf("[DEBUG] Signatures DER: %x\n", signatures)
 
 	// Submit administrative command
-	response, err := EP11admin(target, derBytes, signatures)
-	if err != nil {
-		return AdminResponseBlock{}, fmt.Errorf("EP11admin call failed: %w", err)
-	}
 
-	// Parse response
-	var rspBlock AdminResponseBlock
-	_, err = asn1.Unmarshal(response, &rspBlock)
-	if err != nil {
-		return AdminResponseBlock{}, fmt.Errorf("failed to unmarshal response: %w", err)
-	}
+	if os.Getenv("EP11_XPNUM_DEBUG") == "1" {
+		printXPNUM(derBytes, signatures, hsmDomain)
+		return AdminResponseBlock{}, nil
+	} else {
+		response, err := EP11admin(target, derBytes, signatures)
+		if err != nil {
+			return AdminResponseBlock{}, fmt.Errorf("EP11admin call failed: %w", err)
+		}
 
-	rc := binary.BigEndian.Uint32(rspBlock.ResponseCode)
-	if rc != 0 {
-		return rspBlock, toError(C.CK_RV(rc))
-	}
+		// Parse response
+		var rspBlock AdminResponseBlock
+		_, err = asn1.Unmarshal(response, &rspBlock)
+		if err != nil {
+			return AdminResponseBlock{}, fmt.Errorf("failed to unmarshal response: %w", err)
+		}
 
-	return rspBlock, nil
+		rc := binary.BigEndian.Uint32(rspBlock.ResponseCode)
+		if rc != 0 {
+			return rspBlock, toError(C.CK_RV(rc))
+		}
+
+		return rspBlock, nil
+	}
 }
 
 func AdminQuery(target C.target_t, hsmDomain uint32, admCmd uint32) (AdminResponseBlock, error) {
@@ -848,24 +1027,28 @@ func AdminQuery(target C.target_t, hsmDomain uint32, admCmd uint32) (AdminRespon
 		return AdminResponseBlock{}, fmt.Errorf("failed to marshal AdminBlock: %w", err)
 	}
 
-	response, err := EP11admin(target, derBytes, nil)
-	if err != nil {
-		return AdminResponseBlock{}, fmt.Errorf("EP11admin call failed: %w", err)
+	if os.Getenv("EP11_XPNUM_DEBUG") == "1" {
+		printXPNUM(derBytes, nil, hsmDomain)
+		return AdminResponseBlock{}, nil
+	} else {
+		response, err := EP11admin(target, derBytes, nil)
+		if err != nil {
+			return AdminResponseBlock{}, fmt.Errorf("EP11admin call failed: %w", err)
+		}
+
+		var rspBlock AdminResponseBlock
+		_, err = asn1.Unmarshal(response, &rspBlock)
+		if err != nil {
+			return AdminResponseBlock{}, fmt.Errorf("Failed to unmarshall response: %w", err)
+		}
+
+		rc := binary.BigEndian.Uint32(rspBlock.ResponseCode)
+		if rc != 0 {
+			return AdminResponseBlock{}, toError(C.CK_RV(rc))
+		}
+
+		return rspBlock, nil
 	}
-
-	var rspBlock AdminResponseBlock
-	_, err = asn1.Unmarshal(response, &rspBlock)
-	if err != nil {
-		return AdminResponseBlock{}, fmt.Errorf("Failed to unmarshall response: %w", err)
-	}
-
-	rc := binary.BigEndian.Uint32(rspBlock.ResponseCode)
-	if rc != 0 {
-		return AdminResponseBlock{}, toError(C.CK_RV(rc))
-	}
-
-	return rspBlock, nil
-
 }
 
 func AdminQueryWithPayload(target C.target_t, hsmDomain uint32, admCmd uint32, payload []byte) (AdminResponseBlock, error) {

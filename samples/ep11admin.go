@@ -20,6 +20,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"bufio"
 )
 
 // ExtractSKIs parses a payload of concatenated SHA-256 SKIs.
@@ -202,7 +203,6 @@ func PrintAdminAttributes(data []byte) {
 }
 
 func addAdmin(target ep11.Target_t, domain uint32, cert []byte, keys [][]byte) error {
-
 	resp, err := ep11.AdminCommand(
 		target,
 		domain,
@@ -399,6 +399,30 @@ func replaceAdmin(target ep11.Target_t, domain uint32, oldSKI []byte, newCert []
 // isImprintMode: the domain is in imprint mode as long as no signing
 // threshold is set (SIGN_THR == 0).
 func isImprintMode(target ep11.Target_t, domain uint32) (bool, error) {
+	if os.Getenv("EP11_XPNUM_DEBUG") == "1" {
+		reader := bufio.NewReader(os.Stdin)
+
+		for {
+			fmt.Print("Is the domain in imprint mode? (y/n): ")
+
+			input, err := reader.ReadString('\n')
+			if err != nil {
+				return false, fmt.Errorf("reading imprint mode: %w", err)
+			}
+
+			switch strings.ToLower(strings.TrimSpace(input)) {
+			case "y", "yes":
+				return true, nil
+
+			case "n", "no":
+				return false, nil
+
+			default:
+				fmt.Println("Please enter y or n.")
+			}
+		}
+	}
+
 	attrs, err := getattr(target, domain)
 	if err != nil {
 		return false, err
@@ -528,8 +552,7 @@ func main() {
 			)
 		}
 
-		imprint, err :=
-			isImprintMode(target, domain)
+		imprint, err := isImprintMode(target, domain)
 
 		if err != nil {
 			log.Fatalf(

@@ -28,6 +28,10 @@ func XCPTGTMASK_SET_DOM(mask *[32]C.uchar, domain int) {
 type Target_t = C.target_t
 
 func HsmInit(input string) Target_t {
+	if os.Getenv("EP11_XPNUM_DEBUG") == "1" {
+        	return Target_t(0)
+    	}
+
 	rc := C.m_init()
 	if rc != C.XCP_OK {
 		log.Fatalf("ep11 init error")
