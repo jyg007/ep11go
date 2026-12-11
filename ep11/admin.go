@@ -800,8 +800,7 @@ func printXPNUM(
 	}
 
 	envelope := XCPAdminRequest{
-		FunctionID: []byte{0, 6, 0, 0x29},     // API Ordinal 1
-		Domain:     domainBytes[:],
+		FunctionID: []byte{0, 6, 0, 0x29},     // API Ordinal 6
 		Command:    command,
 		Signatures: signatures,
 	}
