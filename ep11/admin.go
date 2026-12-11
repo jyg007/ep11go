@@ -800,7 +800,7 @@ func printXPNUM(
 	}
 
 	envelope := XCPAdminRequest{
-		FunctionID: []byte{0, 1, 0, 0x29},
+		FunctionID: []byte{0, 6, 0, 0x29},     // API Ordinal 1
 		Domain:     domainBytes[:],
 		Command:    command,
 		Signatures: signatures,
@@ -1026,15 +1026,15 @@ func _AdminCommand(
 
 	if os.Getenv("EP11_XPNUM_DEBUG") == "1" {
 		printXPNUM(derBytes, signatures, hsmDomain)
-		return AdminResponseBlock{}, nil
-	} else {
-		response, err := EP11admin(target, derBytes, signatures)
-		if err != nil {
-			return AdminResponseBlock{}, fmt.Errorf("EP11admin call failed: %w", err)
-		}
-
-		return parseAdminResponse(response)
+		return AdminResponseBlock{},  fmt.Errorf("XPNUM debug mode: request generated but not executed", 		)
+	} 
+	
+	response, err := EP11admin(target, derBytes, signatures)
+	if err != nil {
+		return AdminResponseBlock{}, fmt.Errorf("EP11admin call failed: %w", err)
 	}
+
+	return parseAdminResponse(response)
 }
 
 func AdminQuery(target C.target_t, hsmDomain uint32, admCmd uint32) (AdminResponseBlock, error) {
