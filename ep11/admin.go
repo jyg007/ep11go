@@ -30,6 +30,9 @@ import (
 	"strings"
 )
 
+// adminAPIOrdinal is the current EP11 administrative API ordinal.
+const adminAPIOrdinal = 6
+
 var oidBrainpoolP256r1 = asn1.ObjectIdentifier{
 	1, 3, 36, 3, 3, 2, 8, 1, 1, 7,
 }
@@ -734,7 +737,7 @@ func SignKeyPart(target C.target_t, hsmDomain uint32, keypart, spi []byte, privK
 	}
 
 	var p2 [4]byte
-	binary.BigEndian.PutUint32(p2[:], (6<<16)|C.__FNID_admin) //current API ordinal is 6
+	binary.BigEndian.PutUint32(p2[:], (adminAPIOrdinal<<16)|C.__FNID_admin)
 	var p3 [4]byte
 	binary.BigEndian.PutUint32(p3[:], hsmDomain) 
 	r := InnerXCPRequestKeyPart{
@@ -800,7 +803,7 @@ func printXPNUM(
 	}
 
 	envelope := XCPAdminRequest{
-		FunctionID: []byte{0, 6, 0, 0x29},     // API Ordinal 6
+		FunctionID: []byte{byte(adminAPIOrdinal >> 8), byte(adminAPIOrdinal), 0, 0x29},
 		Command:    command,
 		Signatures: signatures,
 	}

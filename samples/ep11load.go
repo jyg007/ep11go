@@ -35,29 +35,6 @@ import (
 )
 
 // ---------------------------------------------------------------------
-// Existing helpers
-// ---------------------------------------------------------------------
-
-func printSKIs(payload []byte) {
-	const skiSize = 32
-	count := len(payload) / skiSize
-
-	fmt.Printf("Detected %d full SKIs (SHA-256):\n", count)
-
-	for i := 0; i < count; i++ {
-		start := i * skiSize
-		end := start + skiSize
-		fmt.Printf("Admin %d SKI: %x\n", i+1, payload[start:end])
-	}
-
-	if len(payload)%skiSize != 0 {
-		remainder := payload[count*skiSize:]
-		fmt.Printf("Trailing/Partial Data (%d bytes): %x\n",
-			len(remainder), remainder)
-	}
-}
-
-// ---------------------------------------------------------------------
 // Importer key selection
 // ---------------------------------------------------------------------
 
@@ -353,14 +330,6 @@ func wrapMEKRSA(
 var (
 	oidECPublicKey = asn1.ObjectIdentifier{
 		1, 2, 840, 10045, 2, 1,
-	}
-
-	oidP256 = asn1.ObjectIdentifier{
-		1, 2, 840, 10045, 3, 1, 7,
-	}
-
-	oidP521 = asn1.ObjectIdentifier{
-		1, 3, 132, 0, 35,
 	}
 
 	oidECDHSHA256 = asn1.ObjectIdentifier{
@@ -816,38 +785,6 @@ func wrapMEKEC(
 
 }
 
-func getBrainpoolCurve(name string) (elliptic.Curve, error) {
-	switch name {
-	case "bp256":
-		return brainpool.P256r1(), nil
-
-	case "bp320":
-		return brainpool.P320r1(), nil
-
-	case "bp512":
-		return brainpool.P512r1(), nil
-
-	default:
-		return nil, fmt.Errorf(
-			"unsupported Brainpool curve: %s", name,
-		)
-	}
-}
-
-var (
-	oidBP256 = asn1.ObjectIdentifier{
-		1, 3, 36, 3, 3, 2, 8, 1, 1, 7,
-	}
-
-	oidBP320 = asn1.ObjectIdentifier{
-		1, 3, 36, 3, 3, 2, 8, 1, 1, 9,
-	}
-
-	oidBP512 = asn1.ObjectIdentifier{
-		1, 3, 36, 3, 3, 2, 8, 1, 1, 13,
-	}
-)
-
 // ---------------------------------------------------------------------
 // Select RSA or EC wrapping
 // ---------------------------------------------------------------------
@@ -878,388 +815,388 @@ func wrapMEK(
 // ---------------------------------------------------------------------
 
 func main() {
-    if len(os.Args) < 3 {
-        fmt.Fprintf(
-            os.Stderr,
-            "usage: %s <control-domain> <domain> "+
-                "[--importer rsa4096|rsa3072|rsa2048|ec256|ec521|bp256|bp320|bp512] "+
-                "[--mek <hex>] [--new] "+
-                "[--key-file <key.pem> | --key-hex <hex>] "+
-                "[--cert-file <cert.pem> | --cert-hex <hex>]\n",
-            os.Args[0],
-        )
-        os.Exit(1)
-    }
-
-    controlDomain := os.Args[1]
-
-    domain64, err := strconv.ParseUint(os.Args[2], 10, 32)
-    if err != nil {
-        log.Fatalf("invalid domain: %v", err)
-    }
-    domain := uint32(domain64)
-
-    // -------------------------------------------------------------
-    // XPNUM mode
-    // -------------------------------------------------------------
-
-    xpnumStep := strings.ToUpper(
-        strings.TrimSpace(os.Getenv("EP11_XPNUM_STEP")),
-    )
-
-    switch xpnumStep {
-    case "",
-        "GEN_IMPORTER",
-        "IMPORT",
-        "COMMIT",
-        "FINALIZE":
-        // Valid
-    default:
-        log.Fatalf(
-            "invalid EP11_XPNUM_STEP: %q",
-            xpnumStep,
-        )
-    }
-
-    xpnumMode := xpnumStep != ""
-
-    if xpnumMode {
-        fmt.Printf(
-            "XPNUM offline mode: %s\n",
-            xpnumStep,
-        )
-    }
-
-    // -------------------------------------------------------------
-    // Options
-    // -------------------------------------------------------------
-
-    fs := flag.NewFlagSet("optional", flag.ExitOnError)
-
-    mekHex := fs.String(
-        "mek",
-        "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
-        "MEK to import (hex)",
-    )
-
-    newOnly := fs.Bool(
-        "new",
-        false,
-        "Stop before commit; only stage the key",
-    )
-
-    importerType := fs.String(
-        "importer",
-        "rsa4096",
-        "Importer key type",
-    )
-
-    keyFile := fs.String("key-file", "", "administrator private key file")
-    keyHex := fs.String("key-hex", "", "administrator private key hex")
-    certFile := fs.String("cert-file", "", "administrator certificate file")
-    certHex := fs.String("cert-hex", "", "administrator certificate hex")
-
-    if err := fs.Parse(os.Args[3:]); err != nil {
-        log.Fatal(err)
-    }
-
-    keyArgs := append([]string{}, fs.Args()...)
-    certArgs := append([]string{}, fs.Args()...)
-
-    if *keyFile != "" {
-        keyArgs = append(keyArgs, "--key-file", *keyFile)
-    }
-    if *keyHex != "" {
-        keyArgs = append(keyArgs, "--key-hex", *keyHex)
-    }
-    if *certFile != "" {
-        certArgs = append(certArgs, "--cert-file", *certFile)
-    }
-    if *certHex != "" {
-        certArgs = append(certArgs, "--cert-hex", *certHex)
-    }
-
-    keyType, err := getImporterType(*importerType)
-    if err != nil {
-        log.Fatal(err)
-    }
-
-    // -------------------------------------------------------------
-    // Initialize target
-    // -------------------------------------------------------------
-
-    target := ep11.HsmInit(controlDomain)
-
-    // -------------------------------------------------------------
-    // Load administrator credentials
-    // -------------------------------------------------------------
-
-    privadmin1Bytes, err := ep11.LoadKeyBytes(keyArgs)
-    if err != nil {
-        log.Fatal(err)
-    }
-
-    skiBytes, err := ep11.LoadSKIBytes(certArgs)
-    if err != nil {
-        log.Fatal(err)
-    }
-
-    // -------------------------------------------------------------
-    // Decode MEK
-    // -------------------------------------------------------------
-
-    mekBytes, err := hex.DecodeString(*mekHex)
-    if err != nil {
-        log.Fatalf("invalid MEK hex: %v", err)
-    }
-
-    if len(mekBytes) != 32 {
-        log.Fatalf(
-            "expected 32-byte MEK, got %d",
-            len(mekBytes),
-        )
-    }
-
-    // -------------------------------------------------------------
-    // Calculate MKVP
-    // -------------------------------------------------------------
-
-    mkvpInput := make([]byte, 1+len(mekBytes))
-    mkvpInput[0] = 1
-    copy(mkvpInput[1:], mekBytes)
-
-    mkvp := sha256.Sum256(mkvpInput)
-
-    fmt.Printf("MKVP: %x\n", mkvp)
-
-    // -------------------------------------------------------------
-    // GEN_IMPORTER
-    // -------------------------------------------------------------
-
-    if xpnumStep == "GEN_IMPORTER" {
-        var attr [4]byte
-        binary.BigEndian.PutUint32(attr[:], keyType)
-
-        _, err := ep11.AdminCommand(
-            target,
-            domain,
-            C.XCP_ADM_GEN_DOM_IMPORTER,
-            attr[:],
-            [][]byte{privadmin1Bytes},
-        )
-        if err != nil {
-            log.Fatalf("GEN_DOM_IMPORTER failed: %v", err)
-        }
-
-        fmt.Println("GEN_DOM_IMPORTER XPNUM generated.")
-        return
-    }
-
-    // -------------------------------------------------------------
-    // COMMIT_WK
-    // -------------------------------------------------------------
-
-    if xpnumStep == "COMMIT" {
-        _, err := ep11.AdminCommand(
-            target,
-            domain,
-            C.XCP_ADM_COMMIT_WK,
-            mkvp[:],
-            [][]byte{privadmin1Bytes},
-        )
-        if err != nil {
-            log.Fatalf("COMMIT_WK failed: %v", err)
-        }
-
-        fmt.Println("COMMIT_WK XPNUM generated.")
-        return
-    }
-
-    // -------------------------------------------------------------
-    // FINALIZE_WK
-    // -------------------------------------------------------------
-
-    if xpnumStep == "FINALIZE" {
-        _, err := ep11.AdminCommand(
-            target,
-            domain,
-            C.XCP_ADM_FINALIZE_WK,
-            mkvp[:],
-            nil,
-        )
-        if err != nil {
-            log.Fatalf("FINALIZE_WK failed: %v", err)
-        }
-
-        fmt.Println("FINALIZE_WK XPNUM generated.")
-        return
-    }
-
-    // -------------------------------------------------------------
-    // Importer public key
-    // -------------------------------------------------------------
-
-    var resp ep11.AdminResponseBlock
-
-    importerKeyHex := strings.TrimSpace(
-        os.Getenv("EP11_XPNUM_IMPORTKEY"),
-    )
-
-    if xpnumStep == "IMPORT" {
-        if importerKeyHex == "" {
-            log.Fatal(
-                "EP11_XPNUM_IMPORTKEY is required for IMPORT_WK",
-            )
-        }
-
-        resp.Response, err = hex.DecodeString(importerKeyHex)
-        if err != nil {
-            log.Fatalf(
-                "invalid EP11_XPNUM_IMPORTKEY: %v",
-                err,
-            )
-        }
-
-        fmt.Println(
-            "Importer public key taken from EP11_XPNUM_IMPORTKEY.",
-        )
-    } else {
-        var attr [4]byte
-        binary.BigEndian.PutUint32(attr[:], keyType)
-
-        fmt.Printf(
-            "Generating %s importer key pair...\n",
-            *importerType,
-        )
-
-        resp, err = ep11.AdminCommand(
-            target,
-            domain,
-            C.XCP_ADM_GEN_DOM_IMPORTER,
-            attr[:],
-            [][]byte{privadmin1Bytes},
-        )
-        if err != nil {
-            log.Fatalf(
-                "GEN_DOM_IMPORTER failed: %v",
-                err,
-            )
-        }
-
-        fmt.Println("Importer key pair generated.")
-    }
-
-    // -------------------------------------------------------------
-    // Parse importer public key
-    // -------------------------------------------------------------
-
-    _, importKey, err := wrapSPKI(resp.Response)
-    if err != nil {
-        log.Fatalf(
-            "failed parsing importer public key: %v",
-            err,
-        )
-    }
-
-    // -------------------------------------------------------------
-    // Wrap MEK
-    // -------------------------------------------------------------
-
-    encmek, err := wrapMEK(importKey, mekBytes)
-    if err != nil {
-        log.Fatalf("MEK wrapping failed: %v", err)
-    }
-
-    // -------------------------------------------------------------
-    // Build signed keypart
-    // -------------------------------------------------------------
-
-    _, isEC := importKey.(*ecdsa.PublicKey)
-
-    signedmek, err := ep11.SignKeyPart(
-        target,
-        domain,
-        encmek,
-        skiBytes,
-        privadmin1Bytes,
-        isEC,
-    )
-    if err != nil {
-        log.Fatalf("SignKeyPart failed: %v", err)
-    }
-
-    // -------------------------------------------------------------
-    // IMPORT_WK
-    // -------------------------------------------------------------
-
-    resp, err = ep11.AdminCommand(
-        target,
-        domain,
-        C.XCP_ADM_IMPORT_WK,
-        signedmek,
-        nil,
-    )
-    if err != nil {
-        log.Fatalf("IMPORT_WK failed: %v", err)
-    }
-
-    if xpnumStep == "IMPORT" {
-        fmt.Println("IMPORT_WK XPNUM generated.")
-        return
-    }
-
-    // -------------------------------------------------------------
-    // Normal mode only
-    // -------------------------------------------------------------
-
-    if len(resp.Response) < 32 {
-        log.Fatalf(
-            "IMPORT_WK returned only %d bytes; expected 32",
-            len(resp.Response),
-        )
-    }
-
-    if *newOnly {
-        fmt.Println("New key staged but not committed.")
-        fmt.Printf(
-            "new pending mkvp %x\n",
-            resp.Response,
-        )
-        return
-    }
-
-    // -------------------------------------------------------------
-    // COMMIT_WK
-    // -------------------------------------------------------------
-
-    resp, err = ep11.AdminCommand(
-        target,
-        domain,
-        C.XCP_ADM_COMMIT_WK,
-        resp.Response[:32],
-        [][]byte{privadmin1Bytes},
-    )
-    if err != nil {
-        log.Fatalf("COMMIT_WK failed: %v", err)
-    }
-
-    // -------------------------------------------------------------
-    // FINALIZE_WK
-    // -------------------------------------------------------------
-
-    resp, err = ep11.AdminCommand(
-        target,
-        domain,
-        C.XCP_ADM_FINALIZE_WK,
-        mkvp[:],
-        nil,
-    )
-    if err != nil {
-        log.Fatalf("FINALIZE_WK failed: %v", err)
-    }
-
-    fmt.Printf(
-        "active mkvp %x\n",
-        resp.Response,
-    )
+	if len(os.Args) < 3 {
+		fmt.Fprintf(
+			os.Stderr,
+			"usage: %s <control-domain> <domain> "+
+				"[--importer rsa4096|rsa3072|rsa2048|ec256|ec521|bp256|bp320|bp512] "+
+				"[--mek <hex>] [--new] "+
+				"[--key-file <key.pem> | --key-hex <hex>] "+
+				"[--cert-file <cert.pem> | --cert-hex <hex>]\n",
+			os.Args[0],
+		)
+		os.Exit(1)
+	}
+
+	controlDomain := os.Args[1]
+
+	domain64, err := strconv.ParseUint(os.Args[2], 10, 32)
+	if err != nil {
+		log.Fatalf("invalid domain: %v", err)
+	}
+	domain := uint32(domain64)
+
+	// -------------------------------------------------------------
+	// XPNUM mode
+	// -------------------------------------------------------------
+
+	xpnumStep := strings.ToUpper(
+		strings.TrimSpace(os.Getenv("EP11_XPNUM_STEP")),
+	)
+
+	switch xpnumStep {
+	case "",
+		"GEN_IMPORTER",
+		"IMPORT",
+		"COMMIT",
+		"FINALIZE":
+		// Valid
+	default:
+		log.Fatalf(
+			"invalid EP11_XPNUM_STEP: %q",
+			xpnumStep,
+		)
+	}
+
+	xpnumMode := xpnumStep != ""
+
+	if xpnumMode {
+		fmt.Printf(
+			"XPNUM offline mode: %s\n",
+			xpnumStep,
+		)
+	}
+
+	// -------------------------------------------------------------
+	// Options
+	// -------------------------------------------------------------
+
+	fs := flag.NewFlagSet("optional", flag.ExitOnError)
+
+	mekHex := fs.String(
+		"mek",
+		"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+		"MEK to import (hex)",
+	)
+
+	newOnly := fs.Bool(
+		"new",
+		false,
+		"Stop before commit; only stage the key",
+	)
+
+	importerType := fs.String(
+		"importer",
+		"rsa4096",
+		"Importer key type",
+	)
+
+	keyFile := fs.String("key-file", "", "administrator private key file")
+	keyHex := fs.String("key-hex", "", "administrator private key hex")
+	certFile := fs.String("cert-file", "", "administrator certificate file")
+	certHex := fs.String("cert-hex", "", "administrator certificate hex")
+
+	if err := fs.Parse(os.Args[3:]); err != nil {
+		log.Fatal(err)
+	}
+
+	keyArgs := append([]string{}, fs.Args()...)
+	certArgs := append([]string{}, fs.Args()...)
+
+	if *keyFile != "" {
+		keyArgs = append(keyArgs, "--key-file", *keyFile)
+	}
+	if *keyHex != "" {
+		keyArgs = append(keyArgs, "--key-hex", *keyHex)
+	}
+	if *certFile != "" {
+		certArgs = append(certArgs, "--cert-file", *certFile)
+	}
+	if *certHex != "" {
+		certArgs = append(certArgs, "--cert-hex", *certHex)
+	}
+
+	keyType, err := getImporterType(*importerType)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// -------------------------------------------------------------
+	// Initialize target
+	// -------------------------------------------------------------
+
+	target := ep11.HsmInit(controlDomain)
+
+	// -------------------------------------------------------------
+	// Load administrator credentials
+	// -------------------------------------------------------------
+
+	privadmin1Bytes, err := ep11.LoadKeyBytes(keyArgs)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	skiBytes, err := ep11.LoadSKIBytes(certArgs)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// -------------------------------------------------------------
+	// Decode MEK
+	// -------------------------------------------------------------
+
+	mekBytes, err := hex.DecodeString(*mekHex)
+	if err != nil {
+		log.Fatalf("invalid MEK hex: %v", err)
+	}
+
+	if len(mekBytes) != 32 {
+		log.Fatalf(
+			"expected 32-byte MEK, got %d",
+			len(mekBytes),
+		)
+	}
+
+	// -------------------------------------------------------------
+	// Calculate MKVP
+	// -------------------------------------------------------------
+
+	mkvpInput := make([]byte, 1+len(mekBytes))
+	mkvpInput[0] = 1
+	copy(mkvpInput[1:], mekBytes)
+
+	mkvp := sha256.Sum256(mkvpInput)
+
+	fmt.Printf("MKVP: %x\n", mkvp)
+
+	// -------------------------------------------------------------
+	// GEN_IMPORTER
+	// -------------------------------------------------------------
+
+	if xpnumStep == "GEN_IMPORTER" {
+		var attr [4]byte
+		binary.BigEndian.PutUint32(attr[:], keyType)
+
+		_, err := ep11.AdminCommand(
+			target,
+			domain,
+			C.XCP_ADM_GEN_DOM_IMPORTER,
+			attr[:],
+			[][]byte{privadmin1Bytes},
+		)
+		if err != nil {
+			log.Fatalf("GEN_DOM_IMPORTER failed: %v", err)
+		}
+
+		fmt.Println("GEN_DOM_IMPORTER XPNUM generated.")
+		return
+	}
+
+	// -------------------------------------------------------------
+	// COMMIT_WK
+	// -------------------------------------------------------------
+
+	if xpnumStep == "COMMIT" {
+		_, err := ep11.AdminCommand(
+			target,
+			domain,
+			C.XCP_ADM_COMMIT_WK,
+			mkvp[:],
+			[][]byte{privadmin1Bytes},
+		)
+		if err != nil {
+			log.Fatalf("COMMIT_WK failed: %v", err)
+		}
+
+		fmt.Println("COMMIT_WK XPNUM generated.")
+		return
+	}
+
+	// -------------------------------------------------------------
+	// FINALIZE_WK
+	// -------------------------------------------------------------
+
+	if xpnumStep == "FINALIZE" {
+		_, err := ep11.AdminCommand(
+			target,
+			domain,
+			C.XCP_ADM_FINALIZE_WK,
+			mkvp[:],
+			nil,
+		)
+		if err != nil {
+			log.Fatalf("FINALIZE_WK failed: %v", err)
+		}
+
+		fmt.Println("FINALIZE_WK XPNUM generated.")
+		return
+	}
+
+	// -------------------------------------------------------------
+	// Importer public key
+	// -------------------------------------------------------------
+
+	var resp ep11.AdminResponseBlock
+
+	importerKeyHex := strings.TrimSpace(
+		os.Getenv("EP11_XPNUM_IMPORTKEY"),
+	)
+
+	if xpnumStep == "IMPORT" {
+		if importerKeyHex == "" {
+			log.Fatal(
+				"EP11_XPNUM_IMPORTKEY is required for IMPORT_WK",
+			)
+		}
+
+		resp.Response, err = hex.DecodeString(importerKeyHex)
+		if err != nil {
+			log.Fatalf(
+				"invalid EP11_XPNUM_IMPORTKEY: %v",
+				err,
+			)
+		}
+
+		fmt.Println(
+			"Importer public key taken from EP11_XPNUM_IMPORTKEY.",
+		)
+	} else {
+		var attr [4]byte
+		binary.BigEndian.PutUint32(attr[:], keyType)
+
+		fmt.Printf(
+			"Generating %s importer key pair...\n",
+			*importerType,
+		)
+
+		resp, err = ep11.AdminCommand(
+			target,
+			domain,
+			C.XCP_ADM_GEN_DOM_IMPORTER,
+			attr[:],
+			[][]byte{privadmin1Bytes},
+		)
+		if err != nil {
+			log.Fatalf(
+				"GEN_DOM_IMPORTER failed: %v",
+				err,
+			)
+		}
+
+		fmt.Println("Importer key pair generated.")
+	}
+
+	// -------------------------------------------------------------
+	// Parse importer public key
+	// -------------------------------------------------------------
+
+	_, importKey, err := wrapSPKI(resp.Response)
+	if err != nil {
+		log.Fatalf(
+			"failed parsing importer public key: %v",
+			err,
+		)
+	}
+
+	// -------------------------------------------------------------
+	// Wrap MEK
+	// -------------------------------------------------------------
+
+	encmek, err := wrapMEK(importKey, mekBytes)
+	if err != nil {
+		log.Fatalf("MEK wrapping failed: %v", err)
+	}
+
+	// -------------------------------------------------------------
+	// Build signed keypart
+	// -------------------------------------------------------------
+
+	_, isEC := importKey.(*ecdsa.PublicKey)
+
+	signedmek, err := ep11.SignKeyPart(
+		target,
+		domain,
+		encmek,
+		skiBytes,
+		privadmin1Bytes,
+		isEC,
+	)
+	if err != nil {
+		log.Fatalf("SignKeyPart failed: %v", err)
+	}
+
+	// -------------------------------------------------------------
+	// IMPORT_WK
+	// -------------------------------------------------------------
+
+	resp, err = ep11.AdminCommand(
+		target,
+		domain,
+		C.XCP_ADM_IMPORT_WK,
+		signedmek,
+		nil,
+	)
+	if err != nil {
+		log.Fatalf("IMPORT_WK failed: %v", err)
+	}
+
+	if xpnumStep == "IMPORT" {
+		fmt.Println("IMPORT_WK XPNUM generated.")
+		return
+	}
+
+	// -------------------------------------------------------------
+	// Normal mode only
+	// -------------------------------------------------------------
+
+	if len(resp.Response) < 32 {
+		log.Fatalf(
+			"IMPORT_WK returned only %d bytes; expected 32",
+			len(resp.Response),
+		)
+	}
+
+	if *newOnly {
+		fmt.Println("New key staged but not committed.")
+		fmt.Printf(
+			"new pending mkvp %x\n",
+			resp.Response,
+		)
+		return
+	}
+
+	// -------------------------------------------------------------
+	// COMMIT_WK
+	// -------------------------------------------------------------
+
+	resp, err = ep11.AdminCommand(
+		target,
+		domain,
+		C.XCP_ADM_COMMIT_WK,
+		resp.Response[:32],
+		[][]byte{privadmin1Bytes},
+	)
+	if err != nil {
+		log.Fatalf("COMMIT_WK failed: %v", err)
+	}
+
+	// -------------------------------------------------------------
+	// FINALIZE_WK
+	// -------------------------------------------------------------
+
+	resp, err = ep11.AdminCommand(
+		target,
+		domain,
+		C.XCP_ADM_FINALIZE_WK,
+		mkvp[:],
+		nil,
+	)
+	if err != nil {
+		log.Fatalf("FINALIZE_WK failed: %v", err)
+	}
+
+	fmt.Printf(
+		"active mkvp %x\n",
+		resp.Response,
+	)
 }
