@@ -12,7 +12,6 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
@@ -242,7 +241,6 @@ func parseMLDSABoth(der []byte) (crypto.Signer, error) {
 	return signer, nil
 }
 
-// Simplified types to match your internal IBM types
 type AdminBlock struct {
 	AdmFunctionId    []byte `asn1:"octet"`
 	Domain           []byte `asn1:"octet"`
@@ -260,25 +258,28 @@ type AdminResponseBlock struct {
 	Response         []byte `asn1:"octet"`
 }
 
-// Increment16ByteCounter increments a 16-byte big-endian counter by 1
-func Increment16ByteCounter(counter []byte) []byte {
+// Increment16ByteCounter returns a copy of a 16-byte big-endian counter
+// incremented by 1. It returns an error if the counter is not 16 bytes long
+// (e.g. empty response) or if it is already at its maximum value.
+func Increment16ByteCounter(counter []byte) ([]byte, error) {
 	if len(counter) != 16 {
-		panic("counter must be 16 bytes")
+		return nil, fmt.Errorf(
+			"transaction counter must be 16 bytes, got %d",
+			len(counter),
+		)
 	}
 
-	// Convert bytes to big.Int
-	n := new(big.Int).SetBytes(counter)
-	n.Add(n, big.NewInt(1)) // increment
+	next := make([]byte, 16)
+	copy(next, counter)
 
-	// Convert back to 16 bytes
-	b := n.Bytes()
-	if len(b) > 16 {
-		panic("counter overflowed 16 bytes")
+	for i := len(next) - 1; i >= 0; i-- {
+		next[i]++
+		if next[i] != 0 {
+			return next, nil
+		}
 	}
 
-	// Left-pad with zeros if necessary
-	padded := append(bytes.Repeat([]byte{0}, 16-len(b)), b...)
-	return padded
+	return nil, errors.New("transaction counter overflow")
 }
 
 func NewAdminBlock(admFuncID, domain, moduleID, tcounter, payload []byte) ([]byte, error) {
@@ -432,7 +433,7 @@ func ParsePrivateKey(privBytes []byte) (crypto.Signer, error) {
 	if key, err := parseMLDSABoth(der); err == nil {
 		return key, nil
 	} else {
-		fmt.Printf("[DEBUG] ML-DSA parsing failed: %v\n", err)
+		fmt.Errorf("ML-DSA parsing failed: %v\n", err)
 	}
 	return nil, errors.New(
 		"unsupported private key: expected RSA, NIST EC, " +
@@ -511,18 +512,14 @@ func GenerateSignatures(
 			}
 		case *ecdsa.PrivateKey:
 
-			if key.X == nil || key.Y == nil ||
-				!key.Curve.IsOnCurve(key.X, key.Y) {
-				return nil, errors.New(
-					"invalid EC public key",
+			// Bytes() returns the SEC 1 uncompressed point and fails
+			// if the public key is invalid (e.g. not on the curve).
+			pubBytes, err = key.PublicKey.Bytes()
+			if err != nil {
+				return nil, fmt.Errorf(
+					"invalid EC public key: %w", err,
 				)
 			}
-
-			pubBytes = elliptic.Marshal(
-				key.Curve,
-				key.X,
-				key.Y,
-			)
 
 			signature, err = ecdsa.SignASN1(
 				rand.Reader,
@@ -706,19 +703,24 @@ func SignKeyPart(target C.target_t, hsmDomain uint32, keypart, spi []byte, privK
 			return nil, fmt.Errorf("failed to marshal RecipientInfo: %w", err)
 		}
 	}
-	resp, err := AdminQuery(target, hsmDomain, C.XCP_ADMQ_DOMADMIN)
+	resp, err := adminState(target, hsmDomain, C.XCP_ADMQ_DOMADMIN)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query domain : %w", err)
+		return nil, fmt.Errorf("failed to get domain state: %w", err)
 	}
 
 	var p1 [4]byte
 	binary.BigEndian.PutUint32(p1[:], C.XCP_ADM_IMPORT_WK)
 
+	nextCtr, err := Increment16ByteCounter(resp.TransactionCtr)
+	if err != nil {
+		return nil, fmt.Errorf("invalid transaction counter: %w", err)
+	}
+
 	cmdblock := AdminBlock{
 		AdmFunctionId:    p1[:],
 		Domain:           resp.Domain,
 		ModuleIdentifier: resp.ModuleIdentifier,
-		TransactionCtr:   Increment16ByteCounter(resp.TransactionCtr),
+		TransactionCtr:   nextCtr,
 		Payload:          payloadBytes,
 	}
 	cmdblockBytes, err := asn1.Marshal(cmdblock)
@@ -734,7 +736,7 @@ func SignKeyPart(target C.target_t, hsmDomain uint32, keypart, spi []byte, privK
 	var p2 [4]byte
 	binary.BigEndian.PutUint32(p2[:], (6<<16)|C.__FNID_admin) //current API ordinal is 6
 	var p3 [4]byte
-	binary.BigEndian.PutUint32(p3[:], hsmDomain) //current API ordinal is 6
+	binary.BigEndian.PutUint32(p3[:], hsmDomain) 
 	r := InnerXCPRequestKeyPart{
 		FunctionId: p2[:],
 		Domain:     p3[:],
@@ -868,6 +870,89 @@ func getXPNUMEnvHex(name string, expectedLen int) ([]byte, error) {
 	return data, nil
 }
 
+// parseAdminResponse decodes the DER response of an admin command and maps
+// the embedded CKR_ return code to an error. A non-zero return code returns
+// the parsed block together with the error; a malformed response (bad DER or
+// a ResponseCode that is not exactly 4 bytes) returns an empty block.
+func parseAdminResponse(response []byte) (AdminResponseBlock, error) {
+	var rspBlock AdminResponseBlock
+
+	if _, err := asn1.Unmarshal(response, &rspBlock); err != nil {
+		return AdminResponseBlock{},
+			fmt.Errorf("failed to unmarshal response: %w", err)
+	}
+
+	if len(rspBlock.ResponseCode) != 4 {
+		return AdminResponseBlock{}, fmt.Errorf(
+			"malformed admin response: response code must be 4 bytes, got %d",
+			len(rspBlock.ResponseCode),
+		)
+	}
+
+	rc := binary.BigEndian.Uint32(rspBlock.ResponseCode)
+	if rc != 0 {
+		return rspBlock, toError(C.CK_RV(rc))
+	}
+
+	return rspBlock, nil
+}
+
+// adminState returns the domain, module identifier and current transaction
+// counter needed to build an admin command block. With EP11_XPNUM_DEBUG=1 they
+// are read from the EP11_XPNUM_* environment variables (offline XPNUM
+// generation, no HSM access); otherwise the HSM is queried.
+func adminState(
+	target C.target_t,
+	hsmDomain uint32,
+	queryType uint32,
+) (AdminResponseBlock, error) {
+
+	if os.Getenv("EP11_XPNUM_DEBUG") != "1" {
+		resp, err := AdminQuery(target, hsmDomain, queryType)
+		if err != nil {
+			return AdminResponseBlock{},
+				fmt.Errorf("failed to query HSM: %w", err)
+		}
+		return resp, nil
+	}
+
+	var resp AdminResponseBlock
+	var err error
+
+	resp.Domain, err = getXPNUMEnvHex("EP11_XPNUM_DOMAIN", 8)
+	if err != nil {
+		return AdminResponseBlock{}, err
+	}
+
+	moduleID := os.Getenv("EP11_XPNUM_MODULE_ID")
+
+	if len(moduleID) != 16 {
+		return AdminResponseBlock{}, fmt.Errorf(
+			"EP11_XPNUM_MODULE_ID must be exactly 16 ASCII characters, got %d",
+			len(moduleID),
+		)
+	}
+
+	for _, c := range moduleID {
+		if c > 127 {
+			return AdminResponseBlock{}, fmt.Errorf(
+				"EP11_XPNUM_MODULE_ID must contain only ASCII characters",
+			)
+		}
+	}
+
+	resp.ModuleIdentifier = []byte(moduleID)
+
+	resp.TransactionCtr, err = getXPNUMEnvHex(
+		"EP11_XPNUM_TRANSACTION_CTR", 16,
+	)
+	if err != nil {
+		return AdminResponseBlock{}, err
+	}
+
+	return resp, nil
+}
+
 func AdminCommand(
 	target C.target_t,
 	hsmDomain uint32,
@@ -898,69 +983,26 @@ func _AdminCommand(
 	privKeys [][]byte,
 ) (AdminResponseBlock, error) {
 
-	var resp AdminResponseBlock
-
-	if os.Getenv("EP11_XPNUM_DEBUG") == "1" {
-
-		var err error
-
-		resp.Domain, err = getXPNUMEnvHex("EP11_XPNUM_DOMAIN", 8)
-		if err != nil {
-			return AdminResponseBlock{}, err
-		}
-		/*
-		   resp.ModuleIdentifier, err = getXPNUMEnvHex(
-		       "EP11_XPNUM_MODULE_ID", 16,
-		   )
-		   if err != nil {
-		       return AdminResponseBlock{}, err
-		   }
-		*/
-		moduleID := os.Getenv("EP11_XPNUM_MODULE_ID")
-
-		if len(moduleID) != 16 {
-			return AdminResponseBlock{}, fmt.Errorf(
-				"EP11_XPNUM_MODULE_ID must be exactly 16 ASCII characters, got %d",
-				len(moduleID),
-			)
-		}
-
-		for _, c := range moduleID {
-			if c > 127 {
-				return AdminResponseBlock{}, fmt.Errorf(
-					"EP11_XPNUM_MODULE_ID must contain only ASCII characters",
-				)
-			}
-		}
-
-		resp.ModuleIdentifier = []byte(moduleID)
-
-		resp.TransactionCtr, err = getXPNUMEnvHex(
-			"EP11_XPNUM_TRANSACTION_CTR", 16,
-		)
-		if err != nil {
-			return AdminResponseBlock{}, err
-		}
-
-	} else {
-
-		var err error
-		resp, err = AdminQuery(target, hsmDomain, queryType)
-		if err != nil {
-			return AdminResponseBlock{},
-				fmt.Errorf("failed to query HSM: %w", err)
-		}
+	resp, err := adminState(target, hsmDomain, queryType)
+	if err != nil {
+		return AdminResponseBlock{}, err
 	}
 
 	var p1 [4]byte
 	binary.BigEndian.PutUint32(p1[:], admCmd)
 
 	//fmt.Printf("=>%x\n",payload)
+	nextCtr, err := Increment16ByteCounter(resp.TransactionCtr)
+	if err != nil {
+		return AdminResponseBlock{},
+			fmt.Errorf("invalid transaction counter: %w", err)
+	}
+
 	block := AdminBlock{
 		AdmFunctionId:    p1[:],
 		Domain:           resp.Domain,
 		ModuleIdentifier: resp.ModuleIdentifier,
-		TransactionCtr:   Increment16ByteCounter(resp.TransactionCtr),
+		TransactionCtr:   nextCtr,
 		Payload:          payload,
 	}
 
@@ -991,19 +1033,7 @@ func _AdminCommand(
 			return AdminResponseBlock{}, fmt.Errorf("EP11admin call failed: %w", err)
 		}
 
-		// Parse response
-		var rspBlock AdminResponseBlock
-		_, err = asn1.Unmarshal(response, &rspBlock)
-		if err != nil {
-			return AdminResponseBlock{}, fmt.Errorf("failed to unmarshal response: %w", err)
-		}
-
-		rc := binary.BigEndian.Uint32(rspBlock.ResponseCode)
-		if rc != 0 {
-			return rspBlock, toError(C.CK_RV(rc))
-		}
-
-		return rspBlock, nil
+		return parseAdminResponse(response)
 	}
 }
 
@@ -1036,15 +1066,9 @@ func AdminQuery(target C.target_t, hsmDomain uint32, admCmd uint32) (AdminRespon
 			return AdminResponseBlock{}, fmt.Errorf("EP11admin call failed: %w", err)
 		}
 
-		var rspBlock AdminResponseBlock
-		_, err = asn1.Unmarshal(response, &rspBlock)
+		rspBlock, err := parseAdminResponse(response)
 		if err != nil {
-			return AdminResponseBlock{}, fmt.Errorf("Failed to unmarshall response: %w", err)
-		}
-
-		rc := binary.BigEndian.Uint32(rspBlock.ResponseCode)
-		if rc != 0 {
-			return AdminResponseBlock{}, toError(C.CK_RV(rc))
+			return AdminResponseBlock{}, err
 		}
 
 		return rspBlock, nil
@@ -1077,17 +1101,10 @@ func AdminQueryWithPayload(target C.target_t, hsmDomain uint32, admCmd uint32, p
 		return AdminResponseBlock{}, fmt.Errorf("EP11admin call failed: %w", err)
 	}
 
-	var rspBlock AdminResponseBlock
-	_, err = asn1.Unmarshal(response, &rspBlock)
+	rspBlock, err := parseAdminResponse(response)
 	if err != nil {
-		return AdminResponseBlock{}, fmt.Errorf("Failed to unmarshall response: %w", err)
-	}
-
-	rc := binary.BigEndian.Uint32(rspBlock.ResponseCode)
-	if rc != 0 {
-		return AdminResponseBlock{}, toError(C.CK_RV(rc))
+		return AdminResponseBlock{}, err
 	}
 
 	return rspBlock, nil
-
 }
