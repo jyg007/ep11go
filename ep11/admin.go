@@ -780,6 +780,12 @@ func getXPNUMAdapter() (uint32, error) {
 	return uint32(adapter), nil
 }
 
+const (
+    CPRBFlagTKE       = 0x80
+    CPRBFlagMiniboot  = 0x40
+    CPRBFlagProtected = 0x20
+)
+
 func printXPNUM(
 	command, signatures []byte,
 	domain uint32,
@@ -805,6 +811,7 @@ func printXPNUM(
 	envelope := XCPAdminRequest{
 		FunctionID: []byte{byte(adminAPIOrdinal >> 8), byte(adminAPIOrdinal), 0, 0x29},
 		Command:    command,
+		Domain:     domainBytes[:],
 		Signatures: signatures,
 	}
 
@@ -818,8 +825,8 @@ func printXPNUM(
 	header := make([]byte, 32)
 
 	binary.BigEndian.PutUint16(header[0:2], 32)
-	header[2] = 4
-	header[5] = 0x80
+	header[2] = 4    // Version
+	header[5] = CPRBFlagTKE
 
 	copy(header[6:8], "T4")
 
