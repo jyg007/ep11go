@@ -295,26 +295,61 @@ type WrappedKey struct {
 	EncryptedKey []byte
 }
 
+type EncryptedKeyPart struct {
+    Version int
+    PublicKey asn1.RawValue
+    AdditionalData asn1.RawValue
+    KeyAgreement asn1.RawValue
+    EncryptedData asn1.RawValue
+}
+
+
 func getexport(der []byte) {
-	var obj WrappedKey
+    var obj EncryptedKeyPart
 
-	_, err := asn1.Unmarshal(der, &obj)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error %v", err)
-	}
+    rest, err := asn1.Unmarshal(der, &obj)
+    if err != nil {
+        fmt.Fprintf(os.Stderr, "Error ASN.1: %v\n", err)
+        return
+    }
 
-	fmt.Println("SEQUENCE")
-	fmt.Printf("  INTEGER %d\n", obj.Version)
-	fmt.Println("  SEQUENCE")
-	fmt.Printf("    OBJECT IDENTIFIER %s\n", obj.Algorithm.Algorithm.String())
-	fmt.Printf("  OCTET STRING %x\n", obj.EncryptedKey)
+    if len(rest) != 0 {
+        fmt.Fprintf(os.Stderr,
+            "Unexpected trailing ASN.1 data: %d bytes\n", len(rest))
+        return
+    }
+
+    fmt.Println("Encrypted KeyPart:")
+    fmt.Printf(" Version: %d\n", obj.Version)
+
+    fmt.Printf(" PublicKey: class=%d tag=%d length=%d\n",
+        obj.PublicKey.Class,
+        obj.PublicKey.Tag,
+        len(obj.PublicKey.Bytes))
+
+    fmt.Printf(" AdditionalData: class=%d tag=%d length=%d\n",
+        obj.AdditionalData.Class,
+        obj.AdditionalData.Tag,
+        len(obj.AdditionalData.Bytes))
+
+    fmt.Printf(" KeyAgreement: class=%d tag=%d length=%d\n",
+        obj.KeyAgreement.Class,
+        obj.KeyAgreement.Tag,
+        len(obj.KeyAgreement.Bytes))
+
+    fmt.Printf(" EncryptedData: class=%d tag=%d length=%d\n",
+        obj.EncryptedData.Class,
+        obj.EncryptedData.Tag,
+        len(obj.EncryptedData.Bytes))
 }
 
 func main() {
-	if len(os.Args) != 6 {
-		fmt.Fprintf(os.Stderr, "usage: %s <control-domain> <domain> <export certificates>\n", os.Args[0])
+	if len(os.Args) < 4 {
+	    fmt.Fprintf(os.Stderr,
+	        "usage: %s <control-domain> <domain> <cert1> [cert2 ...] [-- [admin-key ...]]\n",
+	        os.Args[0])
+	    os.Exit(1)
 	}
-
 	// 1) Control domain (e.g. "3.19")
 	controlDomain := os.Args[1]
 
@@ -333,15 +368,16 @@ func main() {
 	//	HSM DOMAIN Admin pub der + private key
 	//
 	// **********************************************************************************************************************
-	// Find "--" separating KPH certificates from administrator keys
-	sep := -1
-	for i := 3; i < len(os.Args); i++ {
-		if os.Args[i] == "--" {
-			sep = i
-			break
-		}
-	}
+	// Find "--" separating KPH certificates from administrator keys.
+	// If absent, all remaining arguments are KPH certificates.
+	sep := len(os.Args)
 
+	for i := 3; i < len(os.Args); i++ {
+	    if os.Args[i] == "--" {
+	        sep = i
+	        break
+	    }
+	}
 	if sep == -1 {
 		fmt.Fprintf(os.Stderr,
 			"usage: %s <domain> <cert1> [cert2 ...] -- <admin-key ...>\n",
@@ -368,14 +404,19 @@ func main() {
 	}
 
 	// Everything after "--" remains the administrator key(s)
-	args := os.Args[sep+1:]
+	var args []string
 
-	privadmin1Bytes, err := ep11.LoadKeyBytes(args)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "unable to load administrator key: %v\n", err)
-		os.Exit(1)
+	if sep < len(os.Args) {
+	    args = os.Args[sep+1:]
 	}
 
+	// Default administrator key when none is specified
+	if len(args) == 0 {
+	    args = []string{"key.pem"}
+	}
+
+	privadmin1Bytes, err := ep11.LoadKeyBytes(args)
+	
 	req := buildexportrequest(certs, domain)
 
 	// **********************************************************************************************************************
