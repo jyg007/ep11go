@@ -244,14 +244,14 @@ func dump2(data []byte) ([][]byte, error) {
 		tag := binary.BigEndian.Uint16(element[0:2])
 		index := binary.BigEndian.Uint32(element[2:6])
 		value := element[6:]
-/*
-		fmt.Printf(
-			"EP11 TLV: tag=%04x index=%d length=%d\n",
-			tag,
-			index,
-			len(value),
-		)
-*/
+		/*
+			fmt.Printf(
+				"EP11 TLV: tag=%04x index=%d length=%d\n",
+				tag,
+				index,
+				len(value),
+			)
+		*/
 		if tag == 0x0019 {
 			fmt.Printf(
 				"Found encrypted keypart: index=%d length=%d\n",
@@ -296,59 +296,131 @@ type WrappedKey struct {
 }
 
 type EncryptedKeyPart struct {
-    Version int
-    PublicKey asn1.RawValue
-    AdditionalData asn1.RawValue
-    KeyAgreement asn1.RawValue
-    EncryptedData asn1.RawValue
+	Version        int
+	PublicKey      asn1.RawValue
+	AdditionalData asn1.RawValue
+	KeyAgreement   asn1.RawValue
+	EncryptedData  asn1.RawValue
 }
 
+type RSAEncryptedKeyPart struct {
+	Version      int
+	KeyID        asn1.RawValue
+	Algorithm    AlgorithmIdentifier
+	EncryptedKey []byte
+}
 
 func getexport(der []byte) {
-    var obj EncryptedKeyPart
+	// First decode only the version
+	var outer asn1.RawValue
 
-    rest, err := asn1.Unmarshal(der, &obj)
-    if err != nil {
-        fmt.Fprintf(os.Stderr, "Error ASN.1: %v\n", err)
-        return
-    }
+	rest, err := asn1.Unmarshal(der, &outer)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ASN.1 error: %v\n", err)
+		return
+	}
 
-    if len(rest) != 0 {
-        fmt.Fprintf(os.Stderr,
-            "Unexpected trailing ASN.1 data: %d bytes\n", len(rest))
-        return
-    }
+	if len(rest) != 0 {
+		fmt.Fprintf(os.Stderr, "Unexpected trailing data\n")
+		return
+	}
 
-    fmt.Println("Encrypted KeyPart:")
-    fmt.Printf(" Version: %d\n", obj.Version)
+	if outer.Class != 0 || outer.Tag != asn1.TagSequence {
+		fmt.Fprintf(os.Stderr, "Expected ASN.1 SEQUENCE\n")
+		return
+	}
 
-    fmt.Printf(" PublicKey: class=%d tag=%d length=%d\n",
-        obj.PublicKey.Class,
-        obj.PublicKey.Tag,
-        len(obj.PublicKey.Bytes))
+	var version int
 
-    fmt.Printf(" AdditionalData: class=%d tag=%d length=%d\n",
-        obj.AdditionalData.Class,
-        obj.AdditionalData.Tag,
-        len(obj.AdditionalData.Bytes))
+	_, err = asn1.Unmarshal(outer.Bytes, &version)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Version decode error: %v\n", err)
+		return
+	}
 
-    fmt.Printf(" KeyAgreement: class=%d tag=%d length=%d\n",
-        obj.KeyAgreement.Class,
-        obj.KeyAgreement.Tag,
-        len(obj.KeyAgreement.Bytes))
+	fmt.Printf("Encrypted KeyPart version: %d\n", version)
 
-    fmt.Printf(" EncryptedData: class=%d tag=%d length=%d\n",
-        obj.EncryptedData.Class,
-        obj.EncryptedData.Tag,
-        len(obj.EncryptedData.Bytes))
+	switch version {
+
+	case 2:
+		// RSA keypart
+		var obj RSAEncryptedKeyPart
+
+		rest, err := asn1.Unmarshal(der, &obj)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "RSA ASN.1 error: %v\n", err)
+			return
+		}
+		if len(rest) != 0 {
+			fmt.Fprintf(os.Stderr,
+				"Unexpected trailing ASN.1 data: %d bytes\n", len(rest))
+			return
+		}
+
+		// Validate RSA KeyID ASN.1 tag
+		if obj.KeyID.Class != asn1.ClassContextSpecific ||
+			obj.KeyID.Tag != 0 ||
+			obj.KeyID.IsCompound ||
+			len(obj.KeyID.Bytes) != 32 {
+
+			fmt.Fprintf(os.Stderr,
+				"Invalid RSA KeyID: class=%d tag=%d compound=%v length=%d\n",
+				obj.KeyID.Class,
+				obj.KeyID.Tag,
+				obj.KeyID.IsCompound,
+				len(obj.KeyID.Bytes))
+			return
+		}
+	case 3:
+		// EC keypart
+		var obj EncryptedKeyPart
+
+		rest, err := asn1.Unmarshal(der, &obj)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "EC ASN.1 error: %v\n", err)
+			return
+		}
+
+		if len(rest) != 0 {
+			fmt.Fprintf(os.Stderr, "EC trailing data: %d bytes\n", len(rest))
+			return
+		}
+
+		fmt.Println("EC Encrypted KeyPart:")
+		fmt.Printf(" Version: %d\n", obj.Version)
+
+		fmt.Printf(" PublicKey: class=%d tag=%d length=%d\n",
+			obj.PublicKey.Class,
+			obj.PublicKey.Tag,
+			len(obj.PublicKey.Bytes))
+
+		fmt.Printf(" AdditionalData: class=%d tag=%d length=%d\n",
+			obj.AdditionalData.Class,
+			obj.AdditionalData.Tag,
+			len(obj.AdditionalData.Bytes))
+
+		fmt.Printf(" KeyAgreement: class=%d tag=%d length=%d\n",
+			obj.KeyAgreement.Class,
+			obj.KeyAgreement.Tag,
+			len(obj.KeyAgreement.Bytes))
+
+		fmt.Printf(" EncryptedData: class=%d tag=%d length=%d\n",
+			obj.EncryptedData.Class,
+			obj.EncryptedData.Tag,
+			len(obj.EncryptedData.Bytes))
+
+	default:
+		fmt.Fprintf(os.Stderr,
+			"Unsupported encrypted keypart version: %d\n", version)
+	}
 }
 
 func main() {
 	if len(os.Args) < 4 {
-	    fmt.Fprintf(os.Stderr,
-	        "usage: %s <control-domain> <domain> <cert1> [cert2 ...] [-- [admin-key ...]]\n",
-	        os.Args[0])
-	    os.Exit(1)
+		fmt.Fprintf(os.Stderr,
+			"usage: %s <control-domain> <domain> <cert1> [cert2 ...] [-- [admin-key ...]]\n",
+			os.Args[0])
+		os.Exit(1)
 	}
 	// 1) Control domain (e.g. "3.19")
 	controlDomain := os.Args[1]
@@ -373,10 +445,10 @@ func main() {
 	sep := len(os.Args)
 
 	for i := 3; i < len(os.Args); i++ {
-	    if os.Args[i] == "--" {
-	        sep = i
-	        break
-	    }
+		if os.Args[i] == "--" {
+			sep = i
+			break
+		}
 	}
 	if sep == -1 {
 		fmt.Fprintf(os.Stderr,
@@ -407,16 +479,16 @@ func main() {
 	var args []string
 
 	if sep < len(os.Args) {
-	    args = os.Args[sep+1:]
+		args = os.Args[sep+1:]
 	}
 
 	// Default administrator key when none is specified
 	if len(args) == 0 {
-	    args = []string{"key.pem"}
+		args = []string{"key.pem"}
 	}
 
 	privadmin1Bytes, err := ep11.LoadKeyBytes(args)
-	
+
 	req := buildexportrequest(certs, domain)
 
 	// **********************************************************************************************************************
@@ -442,7 +514,7 @@ func main() {
 	}
 
 	fmt.Printf("ResponseCode: %08x\n", resp.ResponseCode)
-	fmt.Printf("RAW RESPONSE (%d bytes):\n%x\n", len(resp.Response), resp.Response)
+	//fmt.Printf("RAW RESPONSE (%d bytes):\n%x\n", len(resp.Response), resp.Response)
 	if err != nil {
 		fmt.Println(err)
 	}
